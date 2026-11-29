@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,9 @@ public final class ReviewStore {
     /** M-16：本地审阅目录的保留上限，防止任意 jobId 持续写入把磁盘撑满。 */
     public static final int MAX_REVIEW_FILES = 300;
     public static final long MAX_TOTAL_BYTES = 64L * 1024 * 1024;
+    /** 触发淘汰后回落到低水位，避免目录刚满时每次保存都重新淘汰。 */
+    private static final int PRUNE_LOW_FILES = MAX_REVIEW_FILES - 20;
+    private static final long PRUNE_LOW_BYTES = MAX_TOTAL_BYTES - MAX_BODY_BYTES;
     private static final Pattern JOB_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
     private static final DateTimeFormatter BAD_TS = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
             .withZone(ZoneId.systemDefault());
@@ -40,6 +44,10 @@ public final class ReviewStore {
     private static final String KEY_FILES = "files";
 
     private final Path dir;
+    /** 目录内 *.json 的大小索引：首次保存时扫描一次，之后随 save/delete 增量维护。 */
+    private final Map<Path, Long> fileSizes = new HashMap<>();
+    private boolean indexLoaded;
+    private long indexedBytes;
 
     public ReviewStore() {
         this(defaultDirectory());
@@ -126,7 +134,14 @@ public final class ReviewStore {
         Files.createDirectories(dir);
         Path target = fileFor(jobId);
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        pruneOldReviews(target, bytes.length);
+        ensureIndex();
+        long oldSize = fileSizes.getOrDefault(target, 0L);
+        boolean targetExists = fileSizes.containsKey(target);
+        long prospectiveTotal = indexedBytes - oldSize + bytes.length;
+        int prospectiveFiles = fileSizes.size() + (targetExists ? 0 : 1);
+        if (prospectiveFiles > MAX_REVIEW_FILES || prospectiveTotal > MAX_TOTAL_BYTES) {
+            pruneOldReviews(target, bytes.length);
+        }
         Path tmp = Files.createTempFile(dir, "review-" + jobId + "-", ".tmp");
         try {
             Files.writeString(tmp, json, StandardCharsets.UTF_8);
@@ -138,29 +153,56 @@ public final class ReviewStore {
         } finally {
             Files.deleteIfExists(tmp);
         }
+        // 移动成功后才更新索引；写入失败不会把未落盘的大小计入配额。
+        fileSizes.put(target, (long) bytes.length);
+        indexedBytes = Math.max(0L, indexedBytes - oldSize + bytes.length);
         return doc;
     }
 
-    /** M-16：按「最旧优先」删到文件数与总容量上限内；当前作业的目标文件不删。 */
+    /** M-16：按「最旧优先」删到低水位；当前作业的目标文件不删。 */
     private void pruneOldReviews(Path keep, long incomingBytes) throws IOException {
         List<Path> others = new ArrayList<>();
+        long total = incomingBytes;
+        int files = 1;
+        for (Map.Entry<Path, Long> entry : fileSizes.entrySet()) {
+            if (entry.getKey().equals(keep)) continue;
+            others.add(entry.getKey());
+            total += entry.getValue();
+            files++;
+        }
+        if (files <= PRUNE_LOW_FILES && total <= PRUNE_LOW_BYTES) return;
+        others.sort(Comparator.comparingLong(ReviewStore::modifiedOrMax));
+        for (Path p : others) {
+            if (files <= PRUNE_LOW_FILES && total <= PRUNE_LOW_BYTES) break;
+            long sz = fileSizes.getOrDefault(p, 0L);
+            if (Files.deleteIfExists(p)) {
+                fileSizes.remove(p);
+                files--;
+                total = Math.max(0L, total - sz);
+                indexedBytes = Math.max(0L, indexedBytes - sz);
+            } else if (!Files.exists(p)) {
+                // 文件已被外部删除：清掉陈旧索引，避免配额永远降不下来。
+                fileSizes.remove(p);
+                files--;
+                total = Math.max(0L, total - sz);
+                indexedBytes = Math.max(0L, indexedBytes - sz);
+            }
+        }
+    }
+
+    /** 首次保存时建索引；目录不存在时由调用方先创建。 */
+    private void ensureIndex() throws IOException {
+        if (indexLoaded) return;
+        fileSizes.clear();
+        indexedBytes = 0L;
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, "*.json")) {
             for (Path p : ds) {
-                if (!p.equals(keep)) others.add(p);
+                long sz = sizeOrZero(p);
+                fileSizes.put(p, sz);
+                indexedBytes += sz;
             }
         }
-        others.sort(Comparator.comparingLong(ReviewStore::modifiedOrMax));
-        long total = incomingBytes;
-        for (Path p : others) total += sizeOrZero(p);
-        int files = others.size() + 1;
-        for (Path p : others) {
-            if (files <= MAX_REVIEW_FILES && total <= MAX_TOTAL_BYTES) break;
-            long sz = sizeOrZero(p);
-            if (Files.deleteIfExists(p)) {
-                files--;
-                total = Math.max(0, total - sz);
-            }
-        }
+        indexLoaded = true;
     }
 
     /** 读不到大小的按 0 计（不影响淘汰决策的保守性）。 */
@@ -192,13 +234,23 @@ public final class ReviewStore {
 
     public synchronized boolean delete(String jobId) throws IOException {
         requireJobId(jobId);
-        return Files.deleteIfExists(fileFor(jobId));
+        Path file = fileFor(jobId);
+        boolean deleted = Files.deleteIfExists(file);
+        if (deleted && indexLoaded) {
+            Long sz = fileSizes.remove(file);
+            if (sz != null) indexedBytes = Math.max(0L, indexedBytes - sz);
+        }
+        return deleted;
     }
 
     private void backupCorrupt(Path file) {
         try {
             Path bad = file.resolveSibling(file.getFileName() + ".bad-" + BAD_TS.format(Instant.now()));
             Files.move(file, bad, StandardCopyOption.REPLACE_EXISTING);
+            if (indexLoaded) {
+                Long sz = fileSizes.remove(file);
+                if (sz != null) indexedBytes = Math.max(0L, indexedBytes - sz);
+            }
         } catch (IOException ignored) {
             // 备份失败不影响读取降级；后续保存会覆盖。
         }
