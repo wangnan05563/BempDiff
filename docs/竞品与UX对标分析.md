@@ -175,7 +175,7 @@ BempDiff 已具备**「反编译源码级差异 + 两阶段 AI 风险影响分�
 > 关联文档：
 > - `竞品与UX对标分析.md（第三部分）`（第一批：BC / Recaf / jar-analyzer / japi / GitHub·JetBrains diff）
 > - `竞品与UX对标分析.md（第一部分）`（第一批 AI 方向：BC5 / WinMerge·Meld·KDiff3 / Copilot·CodeRabbit·Qodo）
-> - `需求规格说明书-客户体验提升对标BeyondCompare.md`（FR-CX 系列）
+> - `BempDiff优化需求全景-2026-11-21.md`（FR-CX 系列的后续统一口径）
 > - `竞品与UX对标分析.md（第四部分）`（B-/F-/E- 缺陷与 QW-/P-/S- 清单）
 
 ---
@@ -339,7 +339,7 @@ BempDiff 已具备**「反编译源码级差异 + 两阶段 AI 风险影响分�
 ##### 2.3 架构风险（仅提示，非 UX 主线）
 
 - **随机端口 + 每次启动新 JRE 进程**：多开实例会各自启 Java 服务（资源翻倍），无单实例约束；目前可接受。
-- **dev/prod 路径分叉**：`tauri dev` 不拉 JRE，需手动起 `server --port 18765`——本机联调有心智负担（已在 `WebUI迁移方案.md` 标注）。
+- **dev/prod 路径分叉**：`tauri dev` 不拉 JRE，需手动起 `server --port 18765`——本机联调有心智负担（历史 WebUI 迁移方案已移出 docs，可回溯 Git 历史）。
 - **前端全量渲染 diff 行**：`DiffView.vue` 用单个 grid 渲染整文件所有行，超大反编译类（数千行）可能卡顿，缺虚拟滚动。
 - **比对为只读**：与 Recaf/jar-analyzer 的"可编辑/可导出反编译源码"定位不同，BempDiff 定位是"审计比对"，因此 3-way merge 等编辑能力优先级低（见 §5 P2）。
 
@@ -486,7 +486,7 @@ BempDiff 已具备**「反编译源码级差异 + 两阶段 AI 风险影响分�
 > 审查日期：2026-08-17
 > 审查范围：`bempdiff/webui/src`（Vue3 + Bootstrap 前端）、`bempdiff/java_core/src`（纯 Java 后端 + 内嵌 HttpServer）、`bempdiff/dev-shell/main.js`（Electron 桌面壳）、`tooling/scripts`（启动/停止脚本）
 > 方法：逐文件实读源码 + 交叉验证（grep 复验关键结论）。本文聚焦"用户体验"，但凡后端稳定性/安全缺陷**直接影响体验**的，一并纳入。
-> 前置文档：`竞品与UX对标分析.md（第三部分）`（2026-08-14，基于 Tauri）、`WebUI迁移方案.md`。本文为**当前（Electron 壳）真实代码态**的复核与更新。
+> 前置文档：`竞品与UX对标分析.md（第三部分）`（2026-08-14，基于 Tauri）、历史 WebUI 迁移方案（已移出 docs，可回溯 Git 历史）。本文为**当前（Electron 壳）真实代码态**的复核与更新。
 
 ---
 
