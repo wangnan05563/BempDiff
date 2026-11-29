@@ -63,6 +63,8 @@ public final class Decompiler {
     private final boolean inProcessCfrAvailable;
 
     private static final String JAVAP = "javap";
+    /** 降级结果前缀：头部带此标记的源码不写入跨会话磁盘缓存。 */
+    private static final String DOWNGRADE_PREFIX = "// [降级]";
     /** NF-02 安全 V1：反编译子进程硬超时。旧实现 p.waitFor() 无上限，畸形 class/CFR 死循环会永久挂住请求线程。
      *  默认 20s，可用 -Dbempdiff.decompileTimeoutSeconds=5..120 调整。 */
     private static final int DECOMPILE_TIMEOUT_SECONDS = resolveTimeoutSeconds();
@@ -215,12 +217,7 @@ public final class Decompiler {
                 // M-05：同目录临时文件 + 原子 move，崩溃只可能留下 .tmp，不会出现半截 .dec。
                 tmp = Files.createTempFile(dir, "dec-", ".tmp");
                 Files.write(tmp, value.getBytes(StandardCharsets.UTF_8));
-                try {
-                    Files.move(tmp, f, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                    Files.move(tmp, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                }
+                moveAtomically(tmp, f);
                 long c = diskCount.incrementAndGet();
                 if (c > DISK_CACHE_MAX) evictDisk(dir, DISK_CACHE_MAX * 8 / 10);
             } catch (IOException | RejectedExecutionException ignored) {
@@ -231,6 +228,16 @@ public final class Decompiler {
                 }
             }
         });
+    }
+
+    /** 同目录原子替换；文件系统不支持原子 move 时回退普通 move。 */
+    private static void moveAtomically(Path tmp, Path target) throws IOException {
+        try {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     private static void evictDisk(Path dir, long keepBelow) {
@@ -293,20 +300,20 @@ public final class Decompiler {
                 try {
                     result = cfrInProcess(tmp);
                 } catch (Exception cfrFail) {
-                    result = "// [降级] CFR 进程内失败：" + cfrFail.getMessage() + "；已回退 javap\n" + javap(tmp);
+                    result = DOWNGRADE_PREFIX + " CFR 进程内失败：" + cfrFail.getMessage() + "；已回退 javap\n" + javap(tmp);
                 }
             } else if (cfrJar != null && cfrJar.toFile().isFile()) {
                 try {
                     result = cfr(tmp, cfrJar);
                 } catch (IOException cfrFail) {
-                    result = "// [降级] CFR 失败：" + cfrFail.getMessage() + "；已回退 javap\n" + javap(tmp);
+                    result = DOWNGRADE_PREFIX + " CFR 失败：" + cfrFail.getMessage() + "；已回退 javap\n" + javap(tmp);
                 }
             } else {
                 result = javap(tmp);
             }
             decompileCache.put(cacheKey, result);
             // 超时/失败后的 javap 是降级结果，不能写入跨会话磁盘缓存，否则下次会直接命中残缺源码。
-            if (!result.startsWith("// [降级]")) diskPutAsync(cacheKey, result);
+            if (!result.startsWith(DOWNGRADE_PREFIX)) diskPutAsync(cacheKey, result);
             return result;
         } finally {
             try {
@@ -443,9 +450,9 @@ public final class Decompiler {
         ProcessBuilder pb = new ProcessBuilder(javapBin(), "-p", "-c", classFile.getAbsolutePath());
         // P1-3：stderr 并入 stdout 单流读取，消除双管道死锁（javap 子进程）。
         pb.redirectErrorStream(true);
-        String out = runProcessWithTimeout(pb, "javap");
-        if (out.trim().isEmpty()) throw new IOException("javap 返回空");
-        return "// [降级] javap 签名级反编译（环境无 CFR）\n" + out;
+        String out = runProcessWithTimeout(pb, JAVAP);
+        if (out.trim().isEmpty()) throw new IOException(JAVAP + " 返回空");
+        return DOWNGRADE_PREFIX + " javap 签名级反编译（环境无 CFR）\n" + out;
     }
 
     /** 对单个 key 做双栏源码 diff（默认规则）。
@@ -481,8 +488,8 @@ public final class Decompiler {
             String oldSrc = (oldBytes != null) ? decompileOne(oldBytes) : null;
             String newSrc = (newBytes != null) ? decompileOne(newBytes) : null;
             String diff = unifiedDiff(oldSrc, newSrc, rules);
-            boolean degraded = (oldSrc != null && oldSrc.startsWith("// [降级]"))
-                    || (newSrc != null && newSrc.startsWith("// [降级]"));
+            boolean degraded = (oldSrc != null && oldSrc.startsWith(DOWNGRADE_PREFIX))
+                    || (newSrc != null && newSrc.startsWith(DOWNGRADE_PREFIX));
             String engine;
             if (degraded) {
                 engine = JAVAP;

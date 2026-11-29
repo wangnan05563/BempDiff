@@ -7,9 +7,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -56,7 +56,35 @@ public final class ImpactAnalyzer {
     /** 影响面结果：条目 + 汇总计数 + 渲染。 */
     public static final class Result {
         public final List<ImpactItem> items = new ArrayList<>();
-        public int critical, high, medium, low;
+        private int critical;
+        private int high;
+        private int medium;
+        private int low;
+
+        public int getCritical() {
+            return critical;
+        }
+
+        public int getHigh() {
+            return high;
+        }
+
+        public int getMedium() {
+            return medium;
+        }
+
+        public int getLow() {
+            return low;
+        }
+
+        private void count(Risk risk) {
+            switch (risk) {
+                case CRITICAL -> critical++;
+                case HIGH -> high++;
+                case MEDIUM -> medium++;
+                case LOW -> low++;
+            }
+        }
 
         public boolean isEmpty() {
             return items.isEmpty();
@@ -157,7 +185,26 @@ public final class ImpactAnalyzer {
 
         // 1) 引用索引：类 FQN → 引用它的源码 key 集合（对 old/new 两侧源码都扫，取并集——
         //    变更类的影响方可能只存在于其中一侧）
-        Map<String, Set<String>> refIndex = new HashMap<>();
+        Map<String, String> sources = collectSources(units);
+        TargetSet targetSet = collectTargets(units, apiCompat, deletedKeys);
+        if (targetSet.targets.isEmpty()) return res;
+
+        // 2) 扫描每个源码文件对目标的引用
+        Map<String, List<String>> refEvidence = new HashMap<>(); // 目标 FQN → 引用方 key 列表（去 #old/#new 后缀）
+        for (Map.Entry<String, String> se : sources.entrySet()) {
+            scanSource(se.getKey().split("#", 2)[0], se.getValue(), targetSet.targets, refEvidence);
+        }
+
+        // 3) 逐目标输出影响面
+        for (String target : targetSet.targets) {
+            List<String> refs = refEvidence.getOrDefault(target, List.of());
+            res.items.add(buildItem(target, targetSet.sigLevel.get(target), deletedKeys, refs, res));
+        }
+        return res;
+    }
+
+    /** 收集双侧源码：key#old / key#new → 源码。 */
+    private static Map<String, String> collectSources(Map<String, DecompiledUnit> units) {
         Map<String, String> sources = new LinkedHashMap<>();
         for (Map.Entry<String, DecompiledUnit> e : units.entrySet()) {
             DecompiledUnit u = e.getValue();
@@ -165,92 +212,128 @@ public final class ImpactAnalyzer {
             if (u.getOldSource() != null) sources.put(e.getKey() + "#old", u.getOldSource());
             if (u.getNewSource() != null) sources.put(e.getKey() + "#new", u.getNewSource());
         }
-        // 待判定类集合 = ApiCompat 条目类 ∪ 删除类 ∪ 反编译集中的修改类候选
-        //（decompileTop 只为 MODIFIED/ADDED/DELETED 候选生成 unit，双侧源码俱在即修改类）
-        Set<String> targets = new LinkedHashSet<>();
-        Map<String, ApiCompat.Level> sigLevel = new HashMap<>();
-        if (apiCompat != null) {
-            for (ApiCompat.Item it : apiCompat.items) {
-                targets.add(it.cls);
-                // 同类多级取最严：REMOVED/SIG → 视为签名级
-                if (it.level != ApiCompat.Level.ADDED_API) sigLevel.put(it.cls, it.level);
-            }
-        }
-        for (String dk : deletedKeys == null ? List.<String>of() : deletedKeys) {
-            targets.add(keyToFqn(dk));
-            sigLevel.put(keyToFqn(dk), ApiCompat.Level.REMOVED_API);
-        }
+        return sources;
+    }
+
+    /** 影响面待判定目标：ApiCompat 条目类 ∪ 删除类 ∪ 反编译集中的修改类候选。 */
+    private static TargetSet collectTargets(Map<String, DecompiledUnit> units, ApiCompat.Result apiCompat,
+                                            List<String> deletedKeys) {
+        TargetSet ts = new TargetSet();
+        mergeCompatEntries(ts, apiCompat);
+        mergeDeletedClasses(ts, deletedKeys);
         Set<String> addedClasses = new LinkedHashSet<>();
         for (Map.Entry<String, DecompiledUnit> e : units.entrySet()) {
             DecompiledUnit u = e.getValue();
             if (u == null || !u.isOk()) continue;
-            String fqn = keyToFqn(e.getKey());
-            if (u.getOldSource() != null && u.getNewSource() != null) {
-                targets.add(fqn); // 修改类：实现变更 → MEDIUM/LOW（ApiCompat 命中时升级 HIGH）
-            } else if (u.getNewSource() != null) {
-                addedClasses.add(fqn); // 纯新增：影响面收敛在本类，不进影响面清单
-            }
+            classifyUnit(ts, addedClasses, keyToFqn(e.getKey()), u);
         }
-        targets.removeAll(addedClasses);
-        if (targets.isEmpty()) return res;
+        ts.targets.removeAll(addedClasses);
+        return ts;
+    }
 
-        // 2) 扫描每个源码文件对目标的引用
-        Map<String, List<String>> refEvidence = new HashMap<>(); // 目标 FQN → 引用方 key 列表（去 #old/#new 后缀）
-        for (Map.Entry<String, String> se : sources.entrySet()) {
-            String srcKey = se.getKey().split("#", 2)[0];
-            String src = se.getValue();
-            String srcFqn = keyToFqn(srcKey);
-            String srcPkg = pkgOfSource(src);
-            Set<String> imports = importsOf(src);
-            for (String target : targets) {
-                if (target.equals(srcFqn)) continue; // 自引用不算影响方
-                String simple = simpleOf(target);
-                // 词边界匹配 simpleName（排除注释中的提及不现实——证据链留人工复核）
-                if (!Pattern.compile("\\b" + Pattern.quote(simple) + "\\b").matcher(src).find()) continue;
-                boolean samePkg = pkgOf(target).equals(srcPkg);
-                boolean imported = imports.contains(target);
-                boolean fqnUsed = src.contains(target);
-                if (samePkg || imported || fqnUsed) {
-                    refEvidence.computeIfAbsent(target, k -> new ArrayList<>());
-                    if (!refEvidence.get(target).contains(srcKey)) refEvidence.get(target).add(srcKey);
-                    refIndex.computeIfAbsent(target, k -> new LinkedHashSet<>()).add(srcKey);
-                }
-            }
+    /** ApiCompat 条目并入目标集合（同类多级取最严，ADDED 不进影响面）。 */
+    private static void mergeCompatEntries(TargetSet ts, ApiCompat.Result apiCompat) {
+        if (apiCompat == null) return;
+        for (ApiCompat.Item it : apiCompat.items) {
+            ts.targets.add(it.cls);
+            if (it.level != ApiCompat.Level.ADDED_API) ts.sigLevel.put(it.cls, it.level);
         }
+    }
 
-        // 3) 逐目标输出影响面
+    /** 整类删除并入目标集合（签名级 = REMOVED）。 */
+    private static void mergeDeletedClasses(TargetSet ts, List<String> deletedKeys) {
+        if (deletedKeys == null) return;
+        for (String dk : deletedKeys) {
+            String fqn = keyToFqn(dk);
+            ts.targets.add(fqn);
+            ts.sigLevel.put(fqn, ApiCompat.Level.REMOVED_API);
+        }
+    }
+
+    /** 反编译单元分类：双侧源码俱在=修改类；仅新侧=纯新增（不进影响面）。 */
+    private static void classifyUnit(TargetSet ts, Set<String> addedClasses, String fqn, DecompiledUnit u) {
+        if (u.getOldSource() != null && u.getNewSource() != null) {
+            ts.targets.add(fqn);
+        } else if (u.getNewSource() != null) {
+            addedClasses.add(fqn);
+        }
+    }
+
+    /** 单个源码文件对全部目标的引用证据收集（自引用不算影响方）。 */
+    private static void scanSource(String srcKey, String src, Set<String> targets, Map<String, List<String>> refEvidence) {
+        String srcFqn = keyToFqn(srcKey);
+        String srcPkg = pkgOfSource(src);
+        Set<String> imports = importsOf(src);
         for (String target : targets) {
-            List<String> refs = refEvidence.getOrDefault(target, List.of());
-            String status;
-            String reason;
-            Risk risk;
-            if (sigLevel.get(target) == ApiCompat.Level.REMOVED_API && deletedKeys != null
-                    && deletedKeys.stream().anyMatch(k -> keyToFqn(k).equals(target))) {
-                status = "DELETED";
-                risk = refs.isEmpty() ? Risk.LOW : Risk.CRITICAL;
-                reason = refs.isEmpty() ? "整类删除且集内无引用方"
-                        : "整类删除但仍有 " + refs.size() + " 个引用方（编译失败风险）";
-            } else if (sigLevel.containsKey(target)) {
-                status = "MODIFIED";
-                risk = refs.isEmpty() ? Risk.LOW : Risk.HIGH;
-                reason = refs.isEmpty() ? "公开签名变更但集内无引用方"
-                        : "公开签名变更且被 " + refs.size() + " 个类引用";
-            } else {
-                status = "MODIFIED";
-                risk = refs.isEmpty() ? Risk.LOW : Risk.MEDIUM;
-                reason = refs.isEmpty() ? "实现变更且集内无引用方"
-                        : "实现变更且被 " + refs.size() + " 个类引用（行为波及待 AI 深读）";
-            }
-            ImpactItem it = new ImpactItem(risk, target, status, reason);
-            it.referencedBy.addAll(refs);
-            res.items.add(it);
-            switch (risk) {
-                case CRITICAL -> res.critical++;
-                case HIGH -> res.high++;
-                case MEDIUM -> res.medium++;
-                case LOW -> res.low++;
+            boolean self = target.equals(srcFqn);
+            boolean mentioned = !self && mentions(src, target);
+            boolean referenced = mentioned && isReferenced(target, srcPkg, imports, src);
+            if (referenced) {
+                refEvidence.computeIfAbsent(target, k -> new ArrayList<>());
+                if (!refEvidence.get(target).contains(srcKey)) refEvidence.get(target).add(srcKey);
             }
         }
-        return res;
+    }
+
+    /** 目标类 simpleName 的词边界匹配器缓存：避免在 sources × targets 内层循环反复编译。 */
+    private static final int MENTION_CACHE_MAX = 4096;
+    private static final Map<String, Pattern> MENTION_PATTERNS = new ConcurrentHashMap<>();
+
+    /** 词边界匹配 simpleName（排除注释中的提及不现实——证据链留人工复核）。 */
+    private static boolean mentions(String src, String target) {
+        if (MENTION_PATTERNS.size() >= MENTION_CACHE_MAX) MENTION_PATTERNS.clear();
+        Pattern pattern = MENTION_PATTERNS.computeIfAbsent(target,
+                t -> Pattern.compile("\\b" + Pattern.quote(simpleOf(t)) + "\\b"));
+        return pattern.matcher(src).find();
+    }
+
+    /** 引用判定：同包 / import 该类 / 全限定名出现。 */
+    private static boolean isReferenced(String target, String srcPkg, Set<String> imports, String src) {
+        return pkgOf(target).equals(srcPkg) || imports.contains(target) || src.contains(target);
+    }
+
+    /** 单个目标的影响面条目：状态 + 风险 + 可解释依据 + 证据链。 */
+    private static ImpactItem buildItem(String target, ApiCompat.Level level, List<String> deletedKeys,
+                                        List<String> refs, Result res) {
+        boolean deleted = isDeleted(level, target, deletedKeys);
+        boolean signed = !deleted && level != null;
+        String status = deleted ? "DELETED" : "MODIFIED";
+        Risk risk = riskOf(deleted, signed, refs.size());
+        res.count(risk);
+        ImpactItem it = new ImpactItem(risk, target, status, reasonOf(deleted, signed, refs.size()));
+        it.referencedBy.addAll(refs);
+        return it;
+    }
+
+    /** 是否为整类删除（deletedKeys 中的 key 归一化后与目标 FQN 相等）。 */
+    private static boolean isDeleted(ApiCompat.Level level, String target, List<String> deletedKeys) {
+        if (level != ApiCompat.Level.REMOVED_API || deletedKeys == null) return false;
+        for (String k : deletedKeys) {
+            if (keyToFqn(k).equals(target)) return true;
+        }
+        return false;
+    }
+
+    /** 风险等级：删除且有引用=CRITICAL；签名变更且有引用=HIGH；实现变更且有引用=MEDIUM；无引用=LOW。 */
+    private static Risk riskOf(boolean deleted, boolean signed, int refCount) {
+        if (refCount == 0) return Risk.LOW;
+        if (deleted) return Risk.CRITICAL;
+        return signed ? Risk.HIGH : Risk.MEDIUM;
+    }
+
+    /** 可解释依据（面向报告读者的中文说明）。 */
+    private static String reasonOf(boolean deleted, boolean signed, int refCount) {
+        if (deleted) return refCount == 0 ? "整类删除且集内无引用方"
+                : "整类删除但仍有 " + refCount + " 个引用方（编译失败风险）";
+        if (signed) return refCount == 0 ? "公开签名变更但集内无引用方"
+                : "公开签名变更且被 " + refCount + " 个类引用";
+        return refCount == 0 ? "实现变更且集内无引用方"
+                : "实现变更且被 " + refCount + " 个类引用（行为波及待 AI 深读）";
+    }
+
+    /** 待判定目标集合 + 签名级别索引。 */
+    private static final class TargetSet {
+        private final Set<String> targets = new LinkedHashSet<>();
+        private final Map<String, ApiCompat.Level> sigLevel = new HashMap<>();
     }
 }

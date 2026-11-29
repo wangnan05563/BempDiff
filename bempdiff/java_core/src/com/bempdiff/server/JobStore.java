@@ -4,6 +4,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -12,11 +13,11 @@ public final class JobStore {
     /** P1-E 任务上限：超过后淘汰「已结束」的最旧任务，阻断长 soak 下私有内存 ~1.17GB 持续累积 / OOM 风险（性能报告 §8#5）。 */
     public static final int MAX_JOBS = 200;
     private final ConcurrentHashMap<String, Job> jobs = new ConcurrentHashMap<>();
-    private volatile Consumer<Job> onEvict = j -> { };
+    private final AtomicReference<Consumer<Job>> onEvict = new AtomicReference<>(j -> { });
 
     /** 淘汰回调：让持有作业派生缓存的调用方同步清理，避免缓存按 jobId 无界增长。 */
     public void setOnEvict(Consumer<Job> callback) {
-        this.onEvict = callback == null ? j -> { } : callback;
+        this.onEvict.set(callback == null ? j -> { } : callback);
     }
 
     public Job put(Job job) {
@@ -44,7 +45,7 @@ public final class JobStore {
             if (jobs.size() <= MAX_JOBS) break;
             if (jobs.remove(j.id, j)) {
                 try {
-                    onEvict.accept(j);
+                    onEvict.get().accept(j);
                 } catch (RuntimeException ignored) {
                     // 缓存清理失败不影响任务淘汰
                 }

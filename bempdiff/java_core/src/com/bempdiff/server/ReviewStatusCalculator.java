@@ -26,6 +26,12 @@ public final class ReviewStatusCalculator {
 
     private static final List<String> STATUSES = List.of(UNREVIEWED, IN_PROGRESS, REVIEWED, NEEDS_REVIEW);
 
+    private static final String KEY_FILES = "files";
+    private static final String KEY_HUNK_TOTAL = "hunkTotal";
+    private static final String KEY_HUNKS = "hunks";
+    private static final String KEY_MANUAL_OVERRIDE = "manualOverride";
+    private static final String KEY_STATUS = "status";
+
     private ReviewStatusCalculator() {
     }
 
@@ -40,7 +46,7 @@ public final class ReviewStatusCalculator {
         String updatedAt = str(src.get("updatedAt"));
         out.put("updatedAt", updatedAt.isEmpty() ? now() : updatedAt);
 
-        Object rawFiles = src.get("files");
+        Object rawFiles = src.get(KEY_FILES);
         Map<String, Object> files = new LinkedHashMap<>();
         if (rawFiles instanceof Map<?, ?> fm) {
             for (Map.Entry<?, ?> e : fm.entrySet()) {
@@ -50,7 +56,7 @@ public final class ReviewStatusCalculator {
                 files.put(key, normalizeFile(file));
             }
         }
-        out.put("files", files);
+        out.put(KEY_FILES, files);
         // summary 是接口派生字段，不写入 reviews/{jobId}.json，避免同一事实两处存储。
         out.remove("summary");
         out.remove("exists");
@@ -63,9 +69,9 @@ public final class ReviewStatusCalculator {
     public static Map<String, Object> normalizeFile(Map<String, Object> raw) {
         Map<String, Object> out = raw == null ? new LinkedHashMap<>() : new LinkedHashMap<>(raw);
 
-        int hunkTotal = intValue(raw == null ? null : raw.get("hunkTotal"), -1);
+        int hunkTotal = intValue(raw == null ? null : raw.get(KEY_HUNK_TOTAL), -1);
         Map<String, Object> hunks = new LinkedHashMap<>();
-        Object rawHunks = raw == null ? null : raw.get("hunks");
+        Object rawHunks = raw == null ? null : raw.get(KEY_HUNKS);
         if (rawHunks instanceof Map<?, ?> hm) {
             for (Map.Entry<?, ?> e : hm.entrySet()) {
                 String id = String.valueOf(e.getKey());
@@ -74,21 +80,21 @@ public final class ReviewStatusCalculator {
             }
         }
         if (hunkTotal < 0) hunkTotal = hunks.size();
-        out.put("hunkTotal", hunkTotal);
-        out.put("hunks", hunks);
+        out.put(KEY_HUNK_TOTAL, hunkTotal);
+        out.put(KEY_HUNKS, hunks);
 
-        boolean manual = boolValue(raw == null ? null : raw.get("manualOverride"));
+        boolean manual = boolValue(raw == null ? null : raw.get(KEY_MANUAL_OVERRIDE));
         // M-02：只有 manualOverride=true 且携带合法 status 才视为已审；缺 status 不能默认 REVIEWED，
         // 否则一个字段缺失的请求就能把文件伪装成“已审”。
-        String manualStatus = normalizeStatus(str(raw == null ? null : raw.get("status")), UNREVIEWED);
+        String manualStatus = normalizeStatus(str(raw == null ? null : raw.get(KEY_STATUS)), UNREVIEWED);
         List<Object> lines = normalizeLines(raw == null ? null : raw.get("lines"));
         String computed = aggregateFileStatus(hunkTotal, hunks, manual, manualStatus);
         // 旧 localStorage 迁移来的行标记没有 Hunk 总数：不能判「全审」，但显然已开始审。
         if (!manual && hunkTotal <= 0 && !lines.isEmpty() && UNREVIEWED.equals(computed)) {
             computed = IN_PROGRESS;
         }
-        out.put("manualOverride", manual);
-        out.put("status", computed);
+        out.put(KEY_MANUAL_OVERRIDE, manual);
+        out.put(KEY_STATUS, computed);
         out.put("lines", lines);
         return out;
     }
@@ -123,54 +129,89 @@ public final class ReviewStatusCalculator {
 
     /** 汇总：四态文件数 + Hunk 进度 + 百分比（1000 文件 O(n)，无正则/无 IO）。 */
     public static Map<String, Object> summarize(Map<String, Object> doc) {
-        Map<String, Object> out = new LinkedHashMap<>();
-        int totalFiles = 0, reviewedFiles = 0, inProgressFiles = 0, unreviewedFiles = 0, needsReviewFiles = 0, manualFiles = 0;
-        long totalHunks = 0, reviewedHunks = 0, needsReviewHunks = 0;
-        Object rawFiles = doc == null ? null : doc.get("files");
+        Aggregate agg = new Aggregate();
+        Object rawFiles = doc == null ? null : doc.get(KEY_FILES);
         if (rawFiles instanceof Map<?, ?> files) {
             for (Object v : files.values()) {
-                if (!(v instanceof Map<?, ?> f)) continue;
-                totalFiles++;
-                String status = normalizeStatus(String.valueOf(f.get("status")), UNREVIEWED);
-                switch (status) {
-                    case REVIEWED -> reviewedFiles++;
-                    case IN_PROGRESS -> inProgressFiles++;
-                    case NEEDS_REVIEW -> needsReviewFiles++;
-                    default -> unreviewedFiles++;
-                }
-                boolean manual = boolValue(f.get("manualOverride"));
-                if (manual) manualFiles++;
-                // M-15：文件级手动“已审”视为覆盖 Hunk 级状态，避免出现“文件已审但汇总仍显示需复核”。
-                boolean manualReviewed = manual && REVIEWED.equals(status);
-
-                long hunkTotal = Math.max(0, longValue(f.get("hunkTotal"), 0));
-                Object rawHunks = f.get("hunks");
-                long reviewedForFile = 0;
-                if (rawHunks instanceof Map<?, ?> hm) {
-                    for (Object hs : hm.values()) {
-                        String s = normalizeStatus(String.valueOf(hs), UNREVIEWED);
-                        if (REVIEWED.equals(s)) reviewedForFile++;
-                        else if (NEEDS_REVIEW.equals(s) && !manualReviewed) needsReviewHunks++;
-                    }
-                }
-                if (manualReviewed) reviewedForFile = hunkTotal;
-                if (reviewedForFile > hunkTotal) hunkTotal = reviewedForFile;
-                totalHunks += Math.min(Integer.MAX_VALUE, hunkTotal);
-                reviewedHunks += Math.min(Integer.MAX_VALUE, reviewedForFile);
+                if (v instanceof Map<?, ?> f) agg.add(f);
             }
         }
-        out.put("totalFiles", totalFiles);
-        out.put("reviewedFiles", reviewedFiles);
-        out.put("inProgressFiles", inProgressFiles);
-        out.put("unreviewedFiles", unreviewedFiles);
-        out.put("needsReviewFiles", needsReviewFiles);
-        out.put("manualFiles", manualFiles);
-        out.put("totalHunks", totalHunks);
-        out.put("reviewedHunks", reviewedHunks);
-        out.put("needsReviewHunks", needsReviewHunks);
-        out.put("filePercent", percent(reviewedFiles, totalFiles));
-        out.put("hunkPercent", percent(reviewedHunks, totalHunks));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("totalFiles", agg.totalFiles);
+        out.put("reviewedFiles", agg.reviewedFiles);
+        out.put("inProgressFiles", agg.inProgressFiles);
+        out.put("unreviewedFiles", agg.unreviewedFiles);
+        out.put("needsReviewFiles", agg.needsReviewFiles);
+        out.put("manualFiles", agg.manualFiles);
+        out.put("totalHunks", agg.totalHunks);
+        out.put("reviewedHunks", agg.reviewedHunks);
+        out.put("needsReviewHunks", agg.needsReviewHunks);
+        out.put("filePercent", percent(agg.reviewedFiles, agg.totalFiles));
+        out.put("hunkPercent", percent(agg.reviewedHunks, agg.totalHunks));
         return out;
+    }
+
+    /** 逐文件聚合累加器：把四态计数与 Hunk 进度从 summarize 中拆出，保持主流程可读。 */
+    private static final class Aggregate {
+        private int totalFiles;
+        private int reviewedFiles;
+        private int inProgressFiles;
+        private int unreviewedFiles;
+        private int needsReviewFiles;
+        private int manualFiles;
+        private long totalHunks;
+        private long reviewedHunks;
+        private long needsReviewHunks;
+
+        private void add(Map<?, ?> f) {
+            totalFiles++;
+            String status = normalizeStatus(String.valueOf(f.get(KEY_STATUS)), UNREVIEWED);
+            switch (status) {
+                case REVIEWED -> reviewedFiles++;
+                case IN_PROGRESS -> inProgressFiles++;
+                case NEEDS_REVIEW -> needsReviewFiles++;
+                default -> unreviewedFiles++;
+            }
+            boolean manual = boolValue(f.get(KEY_MANUAL_OVERRIDE));
+            if (manual) manualFiles++;
+            // M-15：文件级手动“已审”视为覆盖 Hunk 级状态，避免出现“文件已审但汇总仍显示需复核”。
+            boolean manualReviewed = manual && REVIEWED.equals(status);
+            long hunkTotal = Math.max(0, longValue(f.get(KEY_HUNK_TOTAL), 0));
+            long reviewedForFile = countHunks(f.get(KEY_HUNKS), true);
+            long needsReviewForFile = countHunks(f.get(KEY_HUNKS), false);
+            if (manualReviewed) {
+                reviewedForFile = hunkTotal;
+                needsReviewForFile = 0;
+            }
+            if (reviewedForFile > hunkTotal) hunkTotal = reviewedForFile;
+            totalHunks += Math.min(Integer.MAX_VALUE, hunkTotal);
+            reviewedHunks += Math.min(Integer.MAX_VALUE, reviewedForFile);
+            needsReviewHunks += needsReviewForFile;
+        }
+
+        /** 统计某文件内指定状态（已审/需复核）的 Hunk 数。 */
+        private static long countHunks(Object rawHunks, boolean reviewed) {
+            if (!(rawHunks instanceof Map<?, ?> hm)) return 0;
+            long count = 0;
+            for (Object hs : hm.values()) {
+                String s = normalizeStatus(String.valueOf(hs), UNREVIEWED);
+                if (reviewed ? REVIEWED.equals(s) : NEEDS_REVIEW.equals(s)) count++;
+            }
+            return count;
+        }
+
+        /** 数值字段宽松解析（Number 直接用，字符串尝试解析，失败回退）。 */
+        private static long longValue(Object o, long fallback) {
+            if (o instanceof Number n) return n.longValue();
+            if (o instanceof String s) {
+                try {
+                    return Long.parseLong(s.trim());
+                } catch (NumberFormatException ignored) {
+                    return fallback;
+                }
+            }
+            return fallback;
+        }
     }
 
     /** 附加派生 summary 的副本（GET/PUT 响应使用）。 */
@@ -186,10 +227,10 @@ public final class ReviewStatusCalculator {
 
     public static String normalizeStatus(String s, String fallback) {
         String v = s == null ? "" : s.trim().toLowerCase();
-        if ("unreviewed".equals(v) || "not_reviewed".equals(v)) return UNREVIEWED;
-        if ("in_progress".equals(v) || "in-progress".equals(v) || "reviewing".equals(v)) return IN_PROGRESS;
-        if ("reviewed".equals(v) || "approved".equals(v) || "done".equals(v)) return REVIEWED;
-        if ("needs_review".equals(v) || "needs-review".equals(v) || "needs_recheck".equals(v)) return NEEDS_REVIEW;
+        if (UNREVIEWED.equals(v) || "not_reviewed".equals(v)) return UNREVIEWED;
+        if (IN_PROGRESS.equals(v) || "in-progress".equals(v) || "reviewing".equals(v)) return IN_PROGRESS;
+        if (REVIEWED.equals(v) || "approved".equals(v) || "done".equals(v)) return REVIEWED;
+        if (NEEDS_REVIEW.equals(v) || "needs-review".equals(v) || "needs_recheck".equals(v)) return NEEDS_REVIEW;
         return fallback;
     }
 
@@ -225,14 +266,6 @@ public final class ReviewStatusCalculator {
         if (o instanceof Number n) return n.intValue();
         if (o instanceof String s) {
             try { return Integer.parseInt(s.trim()); } catch (NumberFormatException ignored) { return fallback; }
-        }
-        return fallback;
-    }
-
-    private static long longValue(Object o, long fallback) {
-        if (o instanceof Number n) return n.longValue();
-        if (o instanceof String s) {
-            try { return Long.parseLong(s.trim()); } catch (NumberFormatException ignored) { return fallback; }
         }
         return fallback;
     }

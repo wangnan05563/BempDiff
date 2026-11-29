@@ -654,7 +654,7 @@ public final class Main { // NOSONAR(S6539) - CLI 聚合入口，依赖面广但
         return (e != null) ? e.getFileClass() : FileClass.CLASS;
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
         int code = cliMain(args);
         // 仅非 0 才显式退出：exit 0 走自然结束（JVM 默认码即 0），
         // 避免嵌入式调用方（TestRunner 等）被 System.exit(0) 无故终止。
@@ -669,11 +669,11 @@ public final class Main { // NOSONAR(S6539) - CLI 聚合入口，依赖面广但
     public static int cliMain(String[] args) {
         try {
             return dispatch(args);
-        } catch (Throwable t) {
-            // FR-005 语义：任何运行期失败（含 NoClassDefFoundError 等 Error，如 CFR 缺失）统一归为
-            // exit 2，供 CI 门禁区分「有差异」与「跑不起来」；catch Throwable 是刻意的门禁兜底。
-            System.out.println("error: " + t.getMessage()); // NOSONAR(S106) - CLI 控制台输出
-            t.printStackTrace(); // NOSONAR
+        } catch (Exception | Error t) {
+            // FR-005 语义：任何运行期失败（含类加载失败、OOM、栈溢出等）统一归为
+            // exit 2，供 CI 门禁区分「有差异」与「跑不起来」。// NOSONAR(S1181)
+            System.out.println("error: " + t.getMessage()); // NOSONAR(S106) - CLI 标准输出是命令契约
+            t.printStackTrace(); // NOSONAR(S106) - CLI 错误栈输出
             return 2;
         }
     }
@@ -791,7 +791,7 @@ public final class Main { // NOSONAR(S6539) - CLI 聚合入口，依赖面广但
         String l = flagValue(a, "--left");
         String rr = flagValue(a, "--right");
         if (l == null || rr == null) {
-            System.out.println("错误: ci 需要 --left <old> 与 --right <new>"); // NOSONAR
+            System.out.println("错误: ci 需要 --left <old> 与 --right <new>"); // NOSONAR(S106) - CLI 标准输出是命令契约
             printUsage();
             return 2;
         }
@@ -800,82 +800,120 @@ public final class Main { // NOSONAR(S6539) - CLI 聚合入口，依赖面广但
                 a.contains("--expand-all"), topK, cfrJar, outMd, a);
         DiffStats s = out.s();
         boolean hasDiff = s.getAdded() + s.getDeleted() + s.getModified() > 0;
-
         if (a.contains("--json")) {
-            Path jsonPath = Paths.get(flagValue(a, "--json"));
-            if (jsonPath.getParent() != null) Files.createDirectories(jsonPath.getParent());
-            Map<String, Object> j = new LinkedHashMap<>();
-            j.put("left", l);
-            j.put("right", rr);
-            j.put("hasDiff", hasDiff);
-            Map<String, Object> st = new LinkedHashMap<>();
-            st.put("added", s.getAdded());
-            st.put("deleted", s.getDeleted());
-            st.put("modified", s.getModified());
-            st.put("unchanged", s.getUnchanged());
-            st.put("bizChanged", s.getBizChanged());
-            st.put("jarChanged", s.getJarChanged());
-            j.put("stats", st);
-            // 差异清单按状态分组（与差异树同源的 key 口径，供 CI 侧做门禁细分规则）
-            Map<String, Object> entries = new LinkedHashMap<>();
-            for (DiffStatus stt : DiffStatus.values()) entries.put(stt.name().toLowerCase(), out.r().get(stt));
-            j.put("entries", entries);
-            if (out.summary() != null) {
-                Map<String, Object> ai = new LinkedHashMap<>();
-                ai.put("overallRisk", out.summary().getOverallRisk());
-                ai.put("impactScope", out.summary().getImpactScope());
-                // FR-013：实际消耗明细（输入/输出分段；Mock/离线为空串不写入）
-                if (out.aiUsageLine() != null && !out.aiUsageLine().isEmpty()) {
-                    ai.put("usage", out.aiUsageLine());
-                }
-                j.put("ai", ai);
-            }
-            // FR-007：API 兼容性分级进 JSON（CI 门禁可对不兼容项做阻断规则）
-            if (out.apiCompat() != null && !out.apiCompat().isEmpty()) {
-                Map<String, Object> ac = new LinkedHashMap<>();
-                ac.put("removed", out.apiCompat().removed);
-                ac.put("signatureChanged", out.apiCompat().sigChanged);
-                ac.put("added", out.apiCompat().added);
-                List<Map<String, Object>> items = new ArrayList<>();
-                for (com.bempdiff.diff.ApiCompat.Item it : out.apiCompat().items) {
-                    Map<String, Object> im = new LinkedHashMap<>();
-                    im.put("level", it.level.name());
-                    im.put("class", it.cls);
-                    im.put("api", it.api);
-                    items.add(im);
-                }
-                ac.put("items", items);
-                j.put("apiCompat", ac);
-            }
-            // FR-012：变更影响面进 JSON（风险计数 + 引用证据链，CI 可按 CRITICAL/HIGH 阻断）
-            if (out.impact() != null && !out.impact().isEmpty()) {
-                Map<String, Object> im0 = new LinkedHashMap<>();
-                im0.put("maxRisk", out.impact().maxRisk().name());
-                im0.put("critical", out.impact().critical);
-                im0.put("high", out.impact().high);
-                im0.put("medium", out.impact().medium);
-                im0.put("low", out.impact().low);
-                List<Map<String, Object>> iitems = new ArrayList<>();
-                for (com.bempdiff.diff.ImpactAnalyzer.ImpactItem it : out.impact().items) {
-                    Map<String, Object> im = new LinkedHashMap<>();
-                    im.put("risk", it.risk.name());
-                    im.put("class", it.changedClass);
-                    im.put("status", it.status);
-                    im.put("reason", it.reason);
-                    im.put("referencedBy", it.referencedBy);
-                    iitems.add(im);
-                }
-                im0.put("items", iitems);
-                j.put("impact", im0);
-            }
-            Files.writeString(jsonPath, com.bempdiff.server.Json.write(j) + "\n", java.nio.charset.StandardCharsets.UTF_8);
-            System.out.println("json: " + jsonPath); // NOSONAR
+            writeCiJson(Paths.get(flagValue(a, "--json")), l, rr, hasDiff, s, out);
         }
-        // 日志打印裸判定而非实际返回值：实际返回还受 --fail-on-diff 开关控制，混排会误导门禁使用者
-        System.out.println("hasDiff: " + hasDiff + (a.contains("--fail-on-diff")
-                ? " (fail-on-diff on, exit=" + (hasDiff ? 1 : 0) + ")"
-                : " (fail-on-diff off, exit=0)")); // NOSONAR
+        printCiVerdict(a.contains("--fail-on-diff"), hasDiff);
         return (a.contains("--fail-on-diff") && hasDiff) ? 1 : 0;
+    }
+
+    /** 打印门禁判定：裸判定而非实际返回值（实际返回还受 --fail-on-diff 开关控制，混排会误导使用者）。 */
+    private static void printCiVerdict(boolean failOnDiff, boolean hasDiff) {
+        String detail;
+        if (failOnDiff) {
+            int exit = hasDiff ? 1 : 0;
+            detail = " (fail-on-diff on, exit=" + exit + ")";
+        } else {
+            detail = " (fail-on-diff off, exit=0)";
+        }
+        System.out.println("hasDiff: " + hasDiff + detail); // NOSONAR(S106) - CLI 标准输出是命令契约
+    }
+
+    /** 写出 CI JSON 摘要（统计、分组条目、AI 结论、API 分级、影响面各自独立构建）。 */
+    private static void writeCiJson(Path jsonPath, String l, String rr, boolean hasDiff,
+                                    DiffStats s, ReportOut out) throws IOException {
+        if (jsonPath.getParent() != null) Files.createDirectories(jsonPath.getParent());
+        Map<String, Object> j = new LinkedHashMap<>();
+        j.put("left", l);
+        j.put("right", rr);
+        j.put("hasDiff", hasDiff);
+        j.put("stats", buildCiStats(s));
+        // 差异清单按状态分组（与差异树同源的 key 口径，供 CI 侧做门禁细分规则）
+        j.put("entries", buildCiEntries(out));
+        putIfPresent(j, "ai", buildCiAi(out));
+        putIfPresent(j, "apiCompat", buildCiApiCompat(out));
+        putIfPresent(j, "impact", buildCiImpact(out));
+        Files.writeString(jsonPath, com.bempdiff.server.Json.write(j) + "\n",
+                java.nio.charset.StandardCharsets.UTF_8);
+        System.out.println("json: " + jsonPath); // NOSONAR(S106) - CLI 标准输出是命令契约
+    }
+
+    /** 仅当子结构非空时写入，避免 JSON 出现 null 段。 */
+    private static void putIfPresent(Map<String, Object> owner, String key, Map<String, Object> value) {
+        if (value != null && !value.isEmpty()) owner.put(key, value);
+    }
+
+    private static Map<String, Object> buildCiStats(DiffStats s) {
+        Map<String, Object> st = new LinkedHashMap<>();
+        st.put("added", s.getAdded());
+        st.put("deleted", s.getDeleted());
+        st.put("modified", s.getModified());
+        st.put("unchanged", s.getUnchanged());
+        st.put("bizChanged", s.getBizChanged());
+        st.put("jarChanged", s.getJarChanged());
+        return st;
+    }
+
+    private static Map<String, Object> buildCiEntries(ReportOut out) {
+        Map<String, Object> entries = new LinkedHashMap<>();
+        for (DiffStatus stt : DiffStatus.values()) {
+            entries.put(stt.name().toLowerCase(), out.r().get(stt));
+        }
+        return entries;
+    }
+
+    private static Map<String, Object> buildCiAi(ReportOut out) {
+        if (out.summary() == null) return new LinkedHashMap<>();
+        Map<String, Object> ai = new LinkedHashMap<>();
+        ai.put("overallRisk", out.summary().getOverallRisk());
+        ai.put("impactScope", out.summary().getImpactScope());
+        // FR-013：实际消耗明细（输入/输出分段；Mock/离线为空串不写入）
+        if (out.aiUsageLine() != null && !out.aiUsageLine().isEmpty()) {
+            ai.put("usage", out.aiUsageLine());
+        }
+        return ai;
+    }
+
+    /** FR-007：API 兼容性分级进 JSON（CI 门禁可对不兼容项做阻断规则）。 */
+    private static Map<String, Object> buildCiApiCompat(ReportOut out) {
+        if (out.apiCompat() == null || out.apiCompat().isEmpty()) return new LinkedHashMap<>();
+        Map<String, Object> ac = new LinkedHashMap<>();
+        ac.put("removed", out.apiCompat().getRemoved());
+        ac.put("signatureChanged", out.apiCompat().getSigChanged());
+        ac.put("added", out.apiCompat().getAdded());
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (com.bempdiff.diff.ApiCompat.Item it : out.apiCompat().items) {
+            Map<String, Object> im = new LinkedHashMap<>();
+            im.put("level", it.level.name());
+            im.put("class", it.cls);
+            im.put("api", it.api);
+            items.add(im);
+        }
+        ac.put("items", items);
+        return ac;
+    }
+
+    /** FR-012：变更影响面进 JSON（风险计数 + 引用证据链，CI 可按 CRITICAL/HIGH 阻断）。 */
+    private static Map<String, Object> buildCiImpact(ReportOut out) {
+        if (out.impact() == null || out.impact().isEmpty()) return new LinkedHashMap<>();
+        Map<String, Object> im0 = new LinkedHashMap<>();
+        im0.put("maxRisk", out.impact().maxRisk().name());
+        im0.put("critical", out.impact().getCritical());
+        im0.put("high", out.impact().getHigh());
+        im0.put("medium", out.impact().getMedium());
+        im0.put("low", out.impact().getLow());
+        List<Map<String, Object>> iitems = new ArrayList<>();
+        for (com.bempdiff.diff.ImpactAnalyzer.ImpactItem it : out.impact().items) {
+            Map<String, Object> im = new LinkedHashMap<>();
+            im.put("risk", it.risk.name());
+            im.put("class", it.changedClass);
+            im.put("status", it.status);
+            im.put("reason", it.reason);
+            im.put("referencedBy", it.referencedBy);
+            iitems.add(im);
+        }
+        im0.put("items", iitems);
+        return im0;
     }
 
     /** 子命令参数个数校验：不足则打印用法并抛异常（由 cliMain 统一归为 exit 2），不再直接 System.exit。 */

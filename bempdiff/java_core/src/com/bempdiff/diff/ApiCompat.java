@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -63,7 +64,29 @@ public final class ApiCompat {
     /** 分级结果：按类分组条目 + 计数 + 报告/提示词渲染。 */
     public static final class Result {
         public final List<Item> items = new ArrayList<>();
-        public int removed, sigChanged, added;
+        private int removed;
+        private int sigChanged;
+        private int added;
+
+        public int getRemoved() {
+            return removed;
+        }
+
+        public int getSigChanged() {
+            return sigChanged;
+        }
+
+        public int getAdded() {
+            return added;
+        }
+
+        private void increment(Level level) {
+            switch (level) {
+                case REMOVED_API -> removed++;
+                case SIGNATURE_CHANGED -> sigChanged++;
+                case ADDED_API -> added++;
+            }
+        }
 
         public boolean isEmpty() {
             return items.isEmpty();
@@ -115,36 +138,45 @@ public final class ApiCompat {
         Result res = new Result();
         if (units == null || units.isEmpty()) return res;
         for (DecompiledUnit u : units.values()) {
-            if (u == null || !u.isOk()) continue;
-            String oldSrc = u.getOldSource();
-            String newSrc = u.getNewSource();
-            if (oldSrc == null && newSrc == null) continue;
-            Map<String, Set<String>> oldApis = (oldSrc != null) ? extractApis(oldSrc) : null;
-            Map<String, Set<String>> newApis = (newSrc != null) ? extractApis(newSrc) : null;
-            if (oldApis == null && newApis == null) continue;
-            if (oldApis == null) {
-                // 仅新侧可解析 → 视为整类新增
-                for (Map.Entry<String, Set<String>> e : newApis.entrySet()) {
-                    for (String api : e.getValue()) res.items.add(new Item(Level.ADDED_API, e.getKey(), api));
-                    res.added += e.getValue().size();
-                }
-                continue;
-            }
-            if (newApis == null) {
-                // 仅旧侧可解析 → 视为整类移除（二进制不兼容）
-                for (Map.Entry<String, Set<String>> e : oldApis.entrySet()) {
-                    for (String api : e.getValue()) res.items.add(new Item(Level.REMOVED_API, e.getKey(), api));
-                    res.removed += e.getValue().size();
-                }
-                continue;
-            }
-            diffClass(u.getKey(), oldApis, newApis, res);
+            analyzeUnit(u, res);
         }
         return res;
     }
 
+    /** 单个反编译单元分级：仅单侧可解析时整类新增/移除，双侧可解析时进入类级签名对比。 */
+    private static void analyzeUnit(DecompiledUnit u, Result res) {
+        if (u == null || !u.isOk()) return;
+        String oldSrc = u.getOldSource();
+        String newSrc = u.getNewSource();
+        if (oldSrc == null && newSrc == null) return;
+        Map<String, Set<String>> oldApis = oldSrc == null ? null : extractApis(oldSrc).orElse(null);
+        Map<String, Set<String>> newApis = newSrc == null ? null : extractApis(newSrc).orElse(null);
+        if (oldApis == null && newApis == null) return;
+        if (oldApis == null) {
+            // 仅新侧可解析 → 视为整类新增
+            collectAll(newApis, Level.ADDED_API, res);
+            return;
+        }
+        if (newApis == null) {
+            // 仅旧侧可解析 → 视为整类移除（二进制不兼容）
+            collectAll(oldApis, Level.REMOVED_API, res);
+            return;
+        }
+        diffClass(oldApis, newApis, res);
+    }
+
+    /** 整类新增/移除：把该类全部签名逐条登记到结果。 */
+    private static void collectAll(Map<String, Set<String>> apis, Level level, Result res) {
+        for (Map.Entry<String, Set<String>> e : apis.entrySet()) {
+            for (String api : e.getValue()) {
+                res.items.add(new Item(level, e.getKey(), api));
+                res.increment(level);
+            }
+        }
+    }
+
     /** 类级签名集对比：先求移除/新增，再把「同名方法」配对升级为 SIGNATURE_CHANGED（更准确的语义）。 */
-    private static void diffClass(String key, Map<String, Set<String>> oldApis, Map<String, Set<String>> newApis, Result res) {
+    private static void diffClass(Map<String, Set<String>> oldApis, Map<String, Set<String>> newApis, Result res) {
         Set<String> classes = new LinkedHashSet<>(oldApis.keySet());
         classes.addAll(newApis.keySet());
         for (String cls : classes) {
@@ -168,15 +200,15 @@ public final class ApiCompat {
             }
             for (String s : removed) {
                 res.items.add(new Item(Level.REMOVED_API, cls, s));
-                res.removed++;
+                res.increment(Level.REMOVED_API);
             }
             for (String s : sigChanged) {
                 res.items.add(new Item(Level.SIGNATURE_CHANGED, cls, s));
-                res.sigChanged++;
+                res.increment(Level.SIGNATURE_CHANGED);
             }
             for (String s : added) {
                 res.items.add(new Item(Level.ADDED_API, cls, s));
-                res.added++;
+                res.increment(Level.ADDED_API);
             }
         }
     }
@@ -195,9 +227,9 @@ public final class ApiCompat {
     /**
      * 提取公开 API 签名：javac 解析 + TreeScanner 遍历全部类（含嵌套），
      * 收集 public/protected 修饰的方法（含参数与返回类型）与字段。
-     * 解析失败/无声明 → null（调用方跳过该侧）。
+     * 解析失败/无声明 → 空 Optional（调用方跳过该侧）。
      */
-    static Map<String, Set<String>> extractApis(String src) {
+    static Optional<Map<String, Set<String>>> extractApis(String src) {
         try {
             JavaCompiler jc = ToolProvider.getSystemJavaCompiler();
             DiagnosticCollector<JavaFileObject> diags = new DiagnosticCollector<>();
@@ -211,42 +243,69 @@ public final class ApiCompat {
             JavacTask task = (JavacTask) jc.getTask(null, null, diags,
                     List.of("-proc:none"), null, List.of(fo));
             Iterable<? extends CompilationUnitTree> units = task.parse();
-            for (Diagnostic<? extends JavaFileObject> d : diags.getDiagnostics()) {
-                if (d.getKind() == Diagnostic.Kind.ERROR) return null;
-            }
+            if (hasParseError(diags)) return Optional.empty();
             Map<String, Set<String>> out = new LinkedHashMap<>();
             for (CompilationUnitTree cu : units) {
                 // fq 初值 = 包名（TreeScanner 不携带 package 信息，须显式传入作前缀），
                 // 否则类键只有 simpleName，跨包引用判定与调用方 FQN 对不上（实测缺陷）
                 String pkg = cu.getPackageName() == null ? "" : cu.getPackageName().toString();
-                cu.accept(new TreeScanner<Void, String>() {
-                    @Override
-                    public Void visitClass(ClassTree ct, String outer) {
-                        String simple = ct.getSimpleName().toString();
-                        String fq = (outer == null || outer.isEmpty()) ? simple : outer + "." + simple;
-                        for (Tree m : ct.getMembers()) {
-                            if (m instanceof MethodTree mt) {
-                                if (!isApi(mt.getModifiers())) continue;
-                                StringBuilder sig = new StringBuilder(mt.getName().toString()).append('(');
-                                List<String> ps = new ArrayList<>();
-                                for (VariableTree p : mt.getParameters()) ps.add(p.getType().toString());
-                                sig.append(String.join(",", ps)).append("):")
-                                   .append(mt.getReturnType() == null ? "void" : mt.getReturnType().toString());
-                                out.computeIfAbsent(fq, k -> new LinkedHashSet<>()).add(sig.toString());
-                            } else if (m instanceof VariableTree vt) {
-                                if (!isApi(vt.getModifiers())) continue;
-                                out.computeIfAbsent(fq, k -> new LinkedHashSet<>())
-                                   .add(vt.getName().toString() + ":" + vt.getType().toString());
-                            }
-                        }
-                        // super 下钻嵌套类（fq 作前缀），成员级节点不触发 visitClass
-                        return super.visitClass(ct, fq);
-                    }
-                }, pkg);
+                cu.accept(new ApiScanner(out), pkg);
             }
-            return out.isEmpty() ? null : out;
-        } catch (Throwable t) {
-            return null;
+            return out.isEmpty() ? Optional.empty() : Optional.of(out);
+        } catch (Exception | Error e) {
+            // 反编译源码极少非法；解析失败只跳过该类，不阻塞比对主流程
+            return Optional.empty();
+        }
+    }
+
+    private static boolean hasParseError(DiagnosticCollector<JavaFileObject> diags) {
+        for (Diagnostic<? extends JavaFileObject> d : diags.getDiagnostics()) {
+            if (d.getKind() == Diagnostic.Kind.ERROR) return true;
+        }
+        return false;
+    }
+
+    /** 类树扫描器：收集 public/protected 方法与字段签名（含嵌套类，fq 作前缀）。 */
+    private static final class ApiScanner extends TreeScanner<Void, String> {
+        private final Map<String, Set<String>> out;
+
+        ApiScanner(Map<String, Set<String>> out) {
+            this.out = out;
+        }
+
+        @Override
+        public Void visitClass(ClassTree ct, String outer) {
+            String simple = ct.getSimpleName().toString();
+            String fq = (outer == null || outer.isEmpty()) ? simple : outer + "." + simple;
+            for (Tree m : ct.getMembers()) {
+                addMember(m, fq);
+            }
+            // super 下钻嵌套类（fq 作前缀），成员级节点不触发 visitClass
+            return super.visitClass(ct, fq);
+        }
+
+        private void addMember(Tree m, String fq) {
+            if (m instanceof MethodTree mt && isApi(mt.getModifiers())) {
+                addMethod(mt, fq);
+            } else if (m instanceof VariableTree vt && isApi(vt.getModifiers())) {
+                out.computeIfAbsent(fq, k -> new LinkedHashSet<>())
+                        .add(vt.getName().toString() + ":" + vt.getType().toString());
+            }
+        }
+
+        /** API 判定：public 或 protected（包私有/私有不算对外契约）。 */
+        private static boolean isApi(ModifiersTree mods) {
+            Set<Modifier> flags = mods.getFlags();
+            return flags.contains(Modifier.PUBLIC) || flags.contains(Modifier.PROTECTED);
+        }
+
+        private void addMethod(MethodTree mt, String fq) {
+            StringBuilder sig = new StringBuilder(mt.getName().toString()).append('(');
+            List<String> ps = new ArrayList<>();
+            for (VariableTree p : mt.getParameters()) ps.add(p.getType().toString());
+            sig.append(String.join(",", ps)).append("):")
+                    .append(mt.getReturnType() == null ? "void" : mt.getReturnType().toString());
+            out.computeIfAbsent(fq, k -> new LinkedHashSet<>()).add(sig.toString());
         }
     }
 

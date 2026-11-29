@@ -93,7 +93,7 @@ public final class PreflightService {
 
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("ok", blockers.isEmpty());
-        resp.put("level", blockers.isEmpty() ? (warnings.isEmpty() ? "info" : "warn") : "block");
+        resp.put("level", readinessLevel(blockers, warnings));
         resp.put("blockers", blockers);
         resp.put("warnings", warnings);
         resp.put("infos", infos);
@@ -102,6 +102,12 @@ public final class PreflightService {
         resp.put("right", toMap(rs));
         resp.put("checkedAt", System.currentTimeMillis());
         return resp;
+    }
+
+    /** 预检结论等级：有硬阻断=block；仅有告警=warn；全通过=info。 */
+    private static String readinessLevel(List<String> blockers, List<String> warnings) {
+        if (!blockers.isEmpty()) return "block";
+        return warnings.isEmpty() ? "info" : "warn";
     }
 
     private static Path parsePath(String raw) {
@@ -152,42 +158,56 @@ public final class PreflightService {
     }
 
     private static Stats inspect(Path p, boolean folderMode, List<String> ignores, String label) {
+        // 缓存 key 必须在扫描前固定：若扫描期间包被构建任务替换，仍用旧 key 写入，
+        // 避免把旧统计结果挂到新 mtime/size 的 key 上造成下一次预检命中陈旧数据。
         String cacheKey = folderMode ? null : packageCacheKey(p, ignores);
-        if (cacheKey != null) {
-            Stats hit = PACKAGE_STATS_CACHE.get(cacheKey);
-            if (hit != null) return hit;
-        }
+        Stats hit = cachedStats(cacheKey);
+        if (hit != null) return hit;
         Stats s = new Stats();
         s.path = p.toString();
+        inspectPath(p, s, folderMode, ignores, label);
+        storeStats(cacheKey, s);
+        return s;
+    }
+
+    /** 命中包级短缓存则直接返回（目录模式不缓存）。 */
+    private static Stats cachedStats(String cacheKey) {
+        return cacheKey == null ? null : PACKAGE_STATS_CACHE.get(cacheKey);
+    }
+
+    /** 路径存在/可读/模式匹配判定，命中后委托目录或压缩包扫描。 */
+    private static void inspectPath(Path p, Stats s, boolean folderMode, List<String> ignores, String label) {
         s.exists = Files.exists(p);
         if (!s.exists) {
             s.error = label + "路径不存在：" + p;
-            return s;
+            return;
         }
         s.directory = Files.isDirectory(p);
         s.readable = Files.isReadable(p);
         if (!s.readable) {
             s.error = label + "路径不可读：" + p;
-            return s;
+            return;
         }
         if (folderMode) {
             if (!s.directory) {
                 s.error = label + "不是目录（当前为目录对比模式）";
-                return s;
+                return;
             }
             inspectFolder(p, s, ignores);
-        } else {
-            if (s.directory) {
-                s.error = label + "是目录（当前为包对比模式）";
-                return s;
-            }
-            inspectArchive(p, s, ignores);
+            return;
         }
-        if (cacheKey != null && s.error == null) {
-            if (PACKAGE_STATS_CACHE.size() > PACKAGE_CACHE_MAX) PACKAGE_STATS_CACHE.clear();
-            PACKAGE_STATS_CACHE.put(cacheKey, s);
+        if (s.directory) {
+            s.error = label + "是目录（当前为包对比模式）";
+            return;
         }
-        return s;
+        inspectArchive(p, s, ignores);
+    }
+
+    /** 无错误结果写入短缓存，超过上限先清空（简单但不会无界增长）。 */
+    private static void storeStats(String cacheKey, Stats s) {
+        if (cacheKey == null || s.error != null) return;
+        if (PACKAGE_STATS_CACHE.size() > PACKAGE_CACHE_MAX) PACKAGE_STATS_CACHE.clear();
+        PACKAGE_STATS_CACHE.put(cacheKey, s);
     }
 
     private static String packageCacheKey(Path p, List<String> ignores) {
@@ -253,25 +273,38 @@ public final class PreflightService {
             s.archive = true;
             var en = zf.entries();
             while (en.hasMoreElements()) {
+                ZipEntry e = en.nextElement();
+                // 目录条目不计入扫描上限；先消费再判上限，避免“恰好 cap 个文件 + 尾部目录”误报 capped。
+                if (e.isDirectory()) continue;
                 if (s.entries >= SCAN_ENTRY_CAP) {
                     s.capped = true;
                     break;
                 }
-                ZipEntry e = en.nextElement();
-                if (e.isDirectory()) continue;
-                s.entries++;
-                long sz = e.getSize();
-                if (sz > 0) s.uncompressedBytes += sz;
-                String name = e.getName() == null ? "" : e.getName();
-                int depth = 0;
-                for (int i = 0; i < name.length(); i++) if (name.charAt(i) == '/') depth++;
-                if (depth > s.maxDepth) s.maxDepth = depth;
-                if (ignored(name, ignores)) s.ignored++;
+                accumulateEntry(s, e, ignores);
             }
         } catch (IOException | RuntimeException e) {
             s.archive = false;
             s.error = "不是可识别的 zip/jar/war 包，或压缩包已损坏：" + e.getMessage();
         }
+    }
+
+    /** 单条目统计：数量、解压体积、层级、忽略命中（目录条目跳过）。 */
+    private static void accumulateEntry(Stats s, ZipEntry e, List<String> ignores) {
+        s.entries++;
+        long sz = e.getSize();
+        if (sz > 0) s.uncompressedBytes += sz;
+        String name = e.getName() == null ? "" : e.getName();
+        s.maxDepth = Math.max(s.maxDepth, depthOf(name));
+        if (ignored(name, ignores)) s.ignored++;
+    }
+
+    /** zip 条目层级 = '/' 数量（根级文件为 0）。 */
+    private static int depthOf(String name) {
+        int depth = 0;
+        for (int i = 0; i < name.length(); i++) {
+            if (name.charAt(i) == '/') depth++;
+        }
+        return depth;
     }
 
     private static void collectBlockers(Stats s, List<String> blockers) {

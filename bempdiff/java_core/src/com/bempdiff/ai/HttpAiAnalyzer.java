@@ -26,6 +26,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.net.ssl.HttpsURLConnection;
@@ -74,18 +76,18 @@ public final class HttpAiAnalyzer implements AiAnalyzer {
     // ---------- FR-013 实际消耗监控 ----------
     // 实例级累计：analyzer 实例在每次分析流程（stageA + stageB）中新建，字段天然圈定「本次分析」范围，
     // 无需显式 reset。handleResponse 从 OpenAI 兼容响应的 usage 段解析（缺该段时静默跳过，不计入）。
-    private volatile long usagePromptTokens = 0;
-    private volatile long usageCompletionTokens = 0;
-    private volatile int usageCalls = 0;
+    private final AtomicLong usagePromptTokens = new AtomicLong();
+    private final AtomicLong usageCompletionTokens = new AtomicLong();
+    private final AtomicInteger usageCalls = new AtomicInteger();
 
     /** 本次分析累计输入 tokens（usage 段缺失的响应不计入）。 */
-    public long getUsagePromptTokens() { return usagePromptTokens; }
+    public long getUsagePromptTokens() { return usagePromptTokens.get(); }
 
     /** 本次分析累计输出 tokens。 */
-    public long getUsageCompletionTokens() { return usageCompletionTokens; }
+    public long getUsageCompletionTokens() { return usageCompletionTokens.get(); }
 
     /** 本次分析累计调用次数。 */
-    public int getUsageCalls() { return usageCalls; }
+    public int getUsageCalls() { return usageCalls.get(); }
 
     /**
      * 通用兼容 SSLSocketFactory（静态初始化时创建并设为全局默认）。
@@ -841,9 +843,9 @@ public final class HttpAiAnalyzer implements AiAnalyzer {
             long p = extractLong(seg, "prompt_tokens");
             long comp = extractLong(seg, "completion_tokens");
             if (p < 0 && comp < 0) return;
-            if (p > 0) usagePromptTokens += p;
-            if (comp > 0) usageCompletionTokens += comp;
-            usageCalls++;
+            if (p > 0) usagePromptTokens.addAndGet(p);
+            if (comp > 0) usageCompletionTokens.addAndGet(comp);
+            usageCalls.incrementAndGet();
         } catch (RuntimeException ignored) {
             // 消耗解析失败不影响分析主流程
         }
@@ -859,8 +861,7 @@ public final class HttpAiAnalyzer implements AiAnalyzer {
         for (int p = colon + 1; p < seg.length(); p++) {
             char ch = seg.charAt(p);
             if (Character.isDigit(ch)) digits.append(ch);
-            else if (digits.length() > 0) break;
-            else if (!Character.isWhitespace(ch)) break;
+            else if (digits.length() > 0 || !Character.isWhitespace(ch)) break;
         }
         return digits.length() > 0 ? Long.parseLong(digits.toString()) : -1;
     }

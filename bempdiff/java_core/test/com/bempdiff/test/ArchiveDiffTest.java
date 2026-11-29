@@ -141,6 +141,8 @@ public final class ArchiveDiffTest {
         Asserts.assertEquals(".tar → ARCHIVE", FileClass.ARCHIVE, PackageParser.classify("a.tar"));
         // 兼容性：.jar 仍归 JAR（被 LibraryJarDiff 等专项链路处理，不可改语义）
         Asserts.assertEquals(".jar 维持 JAR", FileClass.JAR, PackageParser.classify("a.jar"));
+        Asserts.assertEquals(".JAR 大小写 → JAR", FileClass.JAR, PackageParser.classify("A.JAR"));
+        Asserts.assertEquals(".CLASS 大小写 → CLASS", FileClass.CLASS, PackageParser.classify("A.CLASS"));
     }
 
     /** 空 zip（无任何条目）→ 两侧都返回 ok 且清单为空。 */

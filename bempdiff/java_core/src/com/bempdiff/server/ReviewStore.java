@@ -35,6 +35,9 @@ public final class ReviewStore {
     private static final Pattern JOB_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
     private static final DateTimeFormatter BAD_TS = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
             .withZone(ZoneId.systemDefault());
+    private static final String KEY_SCHEMA_VERSION = "schemaVersion";
+    private static final String KEY_JOB_ID = "jobId";
+    private static final String KEY_FILES = "files";
 
     private final Path dir;
 
@@ -90,34 +93,23 @@ public final class ReviewStore {
         requireJobId(jobId);
         Path file = fileFor(jobId);
         if (!Files.isRegularFile(file)) {
-            Map<String, Object> empty = new LinkedHashMap<>();
-            empty.put("schemaVersion", ReviewStatusCalculator.SCHEMA_VERSION);
-            empty.put("jobId", jobId);
-            empty.put("files", new LinkedHashMap<>());
-            return new LoadResult(ReviewStatusCalculator.normalizeDocument(jobId, empty, null), false, false);
+            return new LoadResult(ReviewStatusCalculator.normalizeDocument(jobId, emptyDocument(jobId), null), false, false);
         }
         try {
             String json = Files.readString(file, StandardCharsets.UTF_8);
             Map<String, Object> doc = Json.parseObject(json);
             return new LoadResult(ReviewStatusCalculator.normalizeDocument(jobId, doc, null), true, false);
-        } catch (MalformedInputException e) {
+        } catch (IOException e) {
+            if (!(e instanceof MalformedInputException)) {
+                throw new UnreadableException("审阅文件不可读：" + file, e);
+            }
             // 字节不是合法 UTF-8：按“内容损坏”备份并降级，用户下次保存可重建。
             backupCorrupt(file);
-            Map<String, Object> empty = new LinkedHashMap<>();
-            empty.put("schemaVersion", ReviewStatusCalculator.SCHEMA_VERSION);
-            empty.put("jobId", jobId);
-            empty.put("files", new LinkedHashMap<>());
-            return new LoadResult(ReviewStatusCalculator.normalizeDocument(jobId, empty, null), false, true);
-        } catch (IOException e) {
-            throw new UnreadableException("审阅文件不可读：" + file, e);
+            return new LoadResult(ReviewStatusCalculator.normalizeDocument(jobId, emptyDocument(jobId), null), false, true);
         } catch (RuntimeException e) {
             // 损坏文件不覆盖、不阻塞：改名备份，让用户下次保存时重建。
             backupCorrupt(file);
-            Map<String, Object> empty = new LinkedHashMap<>();
-            empty.put("schemaVersion", ReviewStatusCalculator.SCHEMA_VERSION);
-            empty.put("jobId", jobId);
-            empty.put("files", new LinkedHashMap<>());
-            return new LoadResult(ReviewStatusCalculator.normalizeDocument(jobId, empty, null), false, true);
+            return new LoadResult(ReviewStatusCalculator.normalizeDocument(jobId, emptyDocument(jobId), null), false, true);
         }
     }
 
@@ -157,23 +149,45 @@ public final class ReviewStore {
                 if (!p.equals(keep)) others.add(p);
             }
         }
-        others.sort(Comparator.comparingLong(p -> {
-            try { return Files.getLastModifiedTime(p).toMillis(); } catch (IOException e) { return Long.MAX_VALUE; }
-        }));
+        others.sort(Comparator.comparingLong(ReviewStore::modifiedOrMax));
         long total = incomingBytes;
-        for (Path p : others) {
-            try { total += Files.size(p); } catch (IOException ignored) { /* 读不到按 0 计 */ }
-        }
+        for (Path p : others) total += sizeOrZero(p);
         int files = others.size() + 1;
         for (Path p : others) {
             if (files <= MAX_REVIEW_FILES && total <= MAX_TOTAL_BYTES) break;
-            long sz = 0;
-            try { sz = Files.size(p); } catch (IOException ignored) { /* 忽略 */ }
+            long sz = sizeOrZero(p);
             if (Files.deleteIfExists(p)) {
                 files--;
                 total = Math.max(0, total - sz);
             }
         }
+    }
+
+    /** 读不到大小的按 0 计（不影响淘汰决策的保守性）。 */
+    private static long sizeOrZero(Path p) {
+        try {
+            return Files.size(p);
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    /** 读不到 mtime 的排到最后，避免因 IO 异常被优先淘汰。 */
+    private static long modifiedOrMax(Path p) {
+        try {
+            return Files.getLastModifiedTime(p).toMillis();
+        } catch (IOException e) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    /** 空审阅文档骨架（首次读取/损坏降级共用）。 */
+    private static Map<String, Object> emptyDocument(String jobId) {
+        Map<String, Object> empty = new LinkedHashMap<>();
+        empty.put(KEY_SCHEMA_VERSION, ReviewStatusCalculator.SCHEMA_VERSION);
+        empty.put(KEY_JOB_ID, jobId);
+        empty.put(KEY_FILES, new LinkedHashMap<>());
+        return empty;
     }
 
     public synchronized boolean delete(String jobId) throws IOException {

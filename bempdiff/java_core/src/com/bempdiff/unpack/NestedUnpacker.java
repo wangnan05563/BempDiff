@@ -266,8 +266,8 @@ public final class NestedUnpacker {
             // 关键：每个 future 等待「剩余整体预算」，而非被 perItemTimeout 单独截断。perItemTimeout 视为单个根容器的
             // 平摊预算；若对每个 future 都 cap 在 perItemTimeout，则一个展开上百子文件的深层 webapp WAR 会过早超时，
             // 该 root 及其余 root 均被截断，造成展开不完整并诱发海量假 DEL/ADD（非确定性）。整体 deadline 仍是防挂死的护栏。
-            long budget = opts.perItemTimeoutMs * Math.max(1L, roots.size());
-            long deadline = System.currentTimeMillis() + budget;
+            long totalBudget = opts.perItemTimeoutMs * Math.max(1L, roots.size());
+            long deadline = System.currentTimeMillis() + totalBudget;
             waitBarrier(futures, deadline, report);
         }
     }

@@ -124,6 +124,28 @@ public final class BempServer {
     private static final String CAT_IMPACT = "impact";
     private static final String CAT_TESTPOINTS = "testpoints";
     private static final String CAT_CUSTOM = "custom";
+    private static final String KEY_LEFT_TYPE = "leftType";
+    private static final String KEY_LEFT_PATH = "leftPath";
+    private static final String KEY_RIGHT_PATH = "rightPath";
+    private static final String MODE_PACKAGE = "package";
+    private static final String KEY_OFFSET = "offset";
+    private static final String KEY_LIMIT = "limit";
+    private static final String KEY_SUMMARY = "summary";
+    private static final String KEY_TRUNCATED = "truncated";
+    private static final String KEY_CLASS_NAME = "className";
+    private static final String KEY_FILE_KEY = "fileKey";
+    private static final String KEY_ITEMS = "items";
+    private static final String KEY_TOTAL = "total";
+    private static final String KEY_ADDED = "added";
+    private static final String MSG_POST_ONLY = "仅支持 POST";
+    private static final String MSG_GET_ONLY = "仅支持 GET";
+    private static final String MSG_FILE_MISSING = "文件不存在：";
+    private static final String LEVEL_BREAKING = "BREAKING";
+    private static final String EXT_JAVA = ".java";
+    private static final String EXT_CLASS = ".class";
+    private static final String AI_USAGE_OUT = " / 输出 ";
+    private static final String AI_USAGE_TOKENS = " tokens（";
+    private static final String AI_USAGE_CALLS = " 次调用）";
     private static final String MSG_TASK_NOT_FOUND = "任务不存在: ";
 
     /** 单文件「AI功能总结」聚焦指令：真实调用与 token 预估共用同一字面量，
@@ -359,29 +381,43 @@ public final class BempServer {
 
     /** token 支持 header（Electron preload）、Cookie（浏览器）或 GET 直链查询参数（下载兜底）。 */
     private boolean hasValidToken(HttpExchange ex) {
-        if (constantTimeEquals(apiToken, ex.getRequestHeaders().getFirst(HDR_TOKEN))) return true;
+        return headerTokenValid(ex) || cookieTokenValid(ex) || queryTokenValid(ex);
+    }
+
+    /** header 直带 token（Electron preload）。 */
+    private boolean headerTokenValid(HttpExchange ex) {
+        return constantTimeEquals(apiToken, ex.getRequestHeaders().getFirst(HDR_TOKEN));
+    }
+
+    /** Cookie 会话 token（浏览器场景）。 */
+    private boolean cookieTokenValid(HttpExchange ex) {
         List<String> cookies = ex.getRequestHeaders().get("Cookie");
-        if (cookies != null) {
-            for (String header : cookies) {
-                if (header == null) continue;
-                for (String part : header.split(";")) {
-                    int eq = part.indexOf('=');
-                    if (eq <= 0) continue;
-                    String name = part.substring(0, eq).trim();
-                    String value = part.substring(eq + 1).trim();
-                    if (COOKIE_SESSION.equals(name) && constantTimeEquals(apiToken, value)) return true;
-                }
-            }
+        if (cookies == null) return false;
+        for (String header : cookies) {
+            if (header != null && cookieHasToken(header)) return true;
         }
-        if ("GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            String query = ex.getRequestURI().getRawQuery();
-            if (query != null) {
-                for (String part : query.split("&")) {
-                    int eq = part.indexOf('=');
-                    if (eq <= 0 || !"token".equals(part.substring(0, eq))) continue;
-                    String value = java.net.URLDecoder.decode(part.substring(eq + 1), StandardCharsets.UTF_8);
-                    if (constantTimeEquals(apiToken, value)) return true;
-                }
+        return false;
+    }
+
+    private boolean cookieHasToken(String header) {
+        for (String part : header.split(";")) {
+            int eq = part.indexOf('=');
+            if (eq > 0 && COOKIE_SESSION.equals(part.substring(0, eq).trim())
+                    && constantTimeEquals(apiToken, part.substring(eq + 1).trim())) return true;
+        }
+        return false;
+    }
+
+    /** GET 直链查询参数兜底（下载链接不经过 fetch/preload）。 */
+    private boolean queryTokenValid(HttpExchange ex) {
+        if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) return false;
+        String query = ex.getRequestURI().getRawQuery();
+        if (query == null) return false;
+        for (String part : query.split("&")) {
+            int eq = part.indexOf('=');
+            if (eq > 0 && "token".equals(part.substring(0, eq))) {
+                String value = java.net.URLDecoder.decode(part.substring(eq + 1), StandardCharsets.UTF_8);
+                if (constantTimeEquals(apiToken, value)) return true;
             }
         }
         return false;
@@ -502,7 +538,7 @@ public final class BempServer {
             } catch (IOException e) {
                 // 响应头已发出，无法再补发错误体；关闭固定长度流会让 HttpServer 直接断连
                 //（而不是让客户端挂到 60s）。只记录，不向上抛给调用方触发 sendError。
-                LOG.log(Level.FINE, "sendFile 传输中断: " + file, e);
+                LOG.log(Level.FINE, e, () -> "sendFile 传输中断: " + file);
             }
         }
     }
@@ -549,7 +585,7 @@ public final class BempServer {
      */
     private void handleReview(HttpExchange ex) throws IOException {
         String method = ex.getRequestMethod();
-        if ("OPTIONS".equalsIgnoreCase(method)) {
+        if (M_OPTIONS.equalsIgnoreCase(method)) {
             noCors();
             ex.sendResponseHeaders(204, -1);
             ex.close();
@@ -579,10 +615,10 @@ public final class BempServer {
                 // M-14：null/数组/标量/带尾随字符的 JSON 不能被 Json.parseObject 静默当成空文档，
                 // 否则一个错误请求即可清空已有审阅；这里要求根节点是对象且显式带 files。
                 Map<String, Object> body = Json.parseObjectStrict(readBody(ex, (int) ReviewStore.MAX_BODY_BYTES));
-                if (!body.containsKey("files")) {
+                if (!body.containsKey(KEY_FILES)) {
                     throw new IllegalArgumentException("审阅文档缺少 files 字段");
                 }
-                body.put("jobId", jobId); // 路径是唯一权威，忽略 body 里伪造 jobId
+                body.put(KEY_JOB_ID, jobId); // 路径是唯一权威，忽略 body 里伪造 jobId
                 Map<String, Object> saved = reviewStore.save(jobId, body);
                 Map<String, Object> resp = ReviewStatusCalculator.withSummary(saved);
                 resp.put("exists", true);
@@ -602,12 +638,12 @@ public final class BempServer {
         } catch (RequestTooLargeException e) {
             sendError(ex, 413, "审阅文档超过 8MB 上限");
         } catch (ReviewStore.UnreadableException e) {
-            LOG.log(java.util.logging.Level.WARNING, "[Review] 文件不可读 jobId=" + jobId, e);
+            LOG.log(java.util.logging.Level.WARNING, e, () -> "[Review] 文件不可读 jobId=" + jobId);
             sendError(ex, 503, "审阅文件不可读（权限或磁盘错误），请检查 " + reviewStore.directory());
         } catch (IllegalArgumentException e) {
             sendError(ex, 400, e.getMessage() == null ? "非法审阅请求" : e.getMessage());
         } catch (Exception e) {
-            LOG.log(java.util.logging.Level.WARNING, "[Review] 读写失败 jobId=" + jobId, e);
+            LOG.log(java.util.logging.Level.WARNING, e, () -> "[Review] 读写失败 jobId=" + jobId);
             sendError(ex, 500, "审阅文档读写失败: " + e.getMessage());
         }
     }
@@ -642,20 +678,20 @@ public final class BempServer {
             return;
         }
         if (!ex.getRequestMethod().equals("POST")) {
-            sendError(ex, 405, "仅支持 POST");
+            sendError(ex, 405, MSG_POST_ONLY);
             return;
         }
         try {
             Map<String, Object> req = Json.parseObject(readBody(ex));
-            String leftType = Json.str(req, "leftType", "package");
-            String leftPath = Json.str(req, "leftPath", null);
-            String rightPath = Json.str(req, "rightPath", null);
+            String leftType = Json.str(req, KEY_LEFT_TYPE, MODE_PACKAGE);
+            String leftPath = Json.str(req, KEY_LEFT_PATH, null);
+            String rightPath = Json.str(req, KEY_RIGHT_PATH, null);
             if (leftPath == null || rightPath == null) {
                 sendError(ex, 400, "缺少 leftPath / rightPath");
                 return;
             }
             CompareOptions opts = CompareOptions.fromRequest(req);
-            String mode = MODE_FOLDER.equals(leftType) ? MODE_FOLDER : "package";
+            String mode = MODE_FOLDER.equals(leftType) ? MODE_FOLDER : MODE_PACKAGE;
             Map<String, Object> result = PreflightService.check(leftPath, rightPath, mode, opts.getIgnoreExtensions());
             sendJson(ex, 200, result);
         } catch (RequestTooLargeException e) {
@@ -681,16 +717,16 @@ public final class BempServer {
         }
         try {
             Map<String, Object> req = Json.parseObject(readBody(ex));
-            String leftType = Json.str(req, "leftType", "package");
-            String leftPath = Json.str(req, "leftPath", null);
-            String rightPath = Json.str(req, "rightPath", null);
+            String leftType = Json.str(req, KEY_LEFT_TYPE, MODE_PACKAGE);
+            String leftPath = Json.str(req, KEY_LEFT_PATH, null);
+            String rightPath = Json.str(req, KEY_RIGHT_PATH, null);
             if (leftPath == null || rightPath == null) {
                 sendError(ex, 400, "缺少 leftPath / rightPath");
                 return;
             }
             CompareOptions opts = CompareOptions.fromRequest(req);
             ParseConfig pc = opts.toParseConfig();
-            final String mode = MODE_FOLDER.equals(leftType) ? MODE_FOLDER : "package";
+            final String mode = MODE_FOLDER.equals(leftType) ? MODE_FOLDER : MODE_PACKAGE;
 
             // T03669：输入校验前置——路径不存在 / 类型不匹配时在「建作业」之前直接 400，
             // 不进入解包与比对流程。此前缺失文件会一路走到 PackageParser 抛异常，错误只以
@@ -759,7 +795,7 @@ public final class BempServer {
         }
         boolean folderMode = MODE_FOLDER.equals(mode);
         if (!Files.exists(p)) {
-            return label + (folderMode ? "目录不存在：" : "文件不存在：") + p.toAbsolutePath();
+            return label + (folderMode ? "目录不存在：" : MSG_FILE_MISSING) + p.toAbsolutePath();
         }
         if (folderMode && !Files.isDirectory(p)) {
             return label + "不是目录：" + p.toAbsolutePath();
@@ -773,10 +809,10 @@ public final class BempServer {
     /** 把比对异常翻译成不带「比对失败」前缀的原因短句（前缀由界面统一加，避免重复）。 */
     public static String describeCompareFailure(Exception e) {
         if (e instanceof java.io.FileNotFoundException) {
-            return "文件不存在：" + e.getMessage();
+            return MSG_FILE_MISSING + e.getMessage();
         }
         if (e instanceof java.nio.file.NoSuchFileException) {
-            return "文件不存在：" + ((java.nio.file.NoSuchFileException) e).getFile();
+            return MSG_FILE_MISSING + ((java.nio.file.NoSuchFileException) e).getFile();
         }
         String m = e.getMessage();
         return (m == null || m.isEmpty()) ? e.getClass().getSimpleName() : m;
@@ -887,7 +923,7 @@ public final class BempServer {
 
     private Map<String, Object> statsJson(DiffStats s) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("added", s.getAdded());
+        m.put(KEY_ADDED, s.getAdded());
         m.put("deleted", s.getDeleted());
         m.put("modified", s.getModified());
         m.put("unchanged", s.getUnchanged());
@@ -895,7 +931,7 @@ public final class BempServer {
         m.put("jarChanged", s.getJarChanged());
         // total = 并集数（新增+删除+修改+未变）：与新/旧两快照的差异分类合并口径一致，
         // 与顶部全局汇总徽标合计、差异树节点总数同源，避免"条目总数"与徽标(如 86/84/2/24617)对不上的困惑。
-        m.put("total", s.getAdded() + s.getDeleted() + s.getModified() + s.getUnchanged());
+        m.put(KEY_TOTAL, s.getAdded() + s.getDeleted() + s.getModified() + s.getUnchanged());
         return m;
     }
 
@@ -976,7 +1012,7 @@ public final class BempServer {
      *  不产生独立 running 状态，故仅汇总比对任务本身。 */
     private void handleRunningTasks(HttpExchange ex) throws IOException {
         if (ex.getRequestMethod().equals(M_OPTIONS)) { sendJson(ex, 204, new LinkedHashMap<>()); return; }
-        if (!ex.getRequestMethod().equals("GET")) { sendError(ex, 405, "仅支持 GET"); return; }
+        if (!ex.getRequestMethod().equals("GET")) { sendError(ex, 405, MSG_GET_ONLY); return; }
         List<Map<String, Object>> running = new ArrayList<>();
         for (Job j : store.all().values()) {
             String st = j.getStatus();
@@ -1089,11 +1125,11 @@ public final class BempServer {
                 try {
                     loadInsightStatics(job);
                 } catch (Exception e) {
-                    LOG.log(Level.FINE, "洞察预热失败 jobId=" + job.id, e);
+                    LOG.log(Level.FINE, e, () -> "洞察预热失败 jobId=" + job.id);
                 }
             });
         } catch (Exception e) {
-            LOG.log(Level.FINE, "洞察预热任务提交失败 jobId=" + job.id, e);
+            LOG.log(Level.FINE, e, () -> "洞察预热任务提交失败 jobId=" + job.id);
         }
     }
 
@@ -1105,7 +1141,7 @@ public final class BempServer {
         ApiCompat.Result compat = ApiCompat.analyze(work.decompiled);
         List<String> deletedKeys = new ArrayList<>();
         for (String k : job.getResult().get(DiffStatus.DELETED)) {
-            if (k.endsWith(".java")) deletedKeys.add(k);
+            if (k.endsWith(EXT_JAVA)) deletedKeys.add(k);
         }
         ImpactAnalyzer.Result impact = ImpactAnalyzer.analyze(work.decompiled, compat, deletedKeys);
         compatCache.put(job.id, compat);
@@ -1124,92 +1160,118 @@ public final class BempServer {
             return;
         }
         try {
-            Set<String> allKeys = new HashSet<>();
-            for (List<String> keys : job.getResult().getByStatus().values()) allKeys.addAll(keys);
-            ApiCompat.Result compat = compatCache.get(job.id);
-            ImpactAnalyzer.Result impact = impactCache.get(job.id);
-            if (compat == null || impact == null) {
-                compat = loadInsightStatics(job);
-                impact = impactCache.get(job.id);
-            }
-
-            int offset = Math.max(0, queryInt(ex, "offset", 0));
-            int limit = Math.max(1, Math.min(1000, queryInt(ex, "limit", 200)));
-
-            Map<String, Object> resp = new LinkedHashMap<>();
-            resp.put("schemaVersion", "1.0");
-            resp.put("jobId", job.id);
-            resp.put("generatedAt", java.time.OffsetDateTime.now().toString());
-
-            Map<String, Object> summary = new LinkedHashMap<>();
-            int breaking = compat.removed + compat.sigChanged;
-            summary.put("breaking", breaking);
-            summary.put("removed", compat.removed);
-            summary.put("signatureChanged", compat.sigChanged);
-            summary.put("added", compat.added);
-            summary.put("maxLevel", breaking > 0 ? "BREAKING" : (compat.added > 0 ? "ADDITIVE" : "NONE"));
-            resp.put("summary", summary);
-
-            AiWorkCache work = getAiWork(job);
-            resp.put("apiCompat", compatJson(compat, offset, limit, work.decompiled, allKeys));
-            resp.put("impact", impactJson(impact, offset, limit, allKeys));
-
-            Map<String, Object> rvDoc = reviewStore.load(job.id).doc;
-            Map<String, Object> rs = ReviewStatusCalculator.summarize(rvDoc);
-            int notes = 0;
-            int bookmarks = 0;
-            Object files = rvDoc.get("files");
-            if (files instanceof Map<?, ?> fm) {
-                for (Object v : fm.values()) {
-                    if (!(v instanceof Map<?, ?> file)) continue;
-                    if (file.get("notes") instanceof List<?> nl) notes += nl.size();
-                    if (file.get("bookmarks") instanceof List<?> bl) bookmarks += bl.size();
-                }
-            }
-            int changedFiles = job.getStats().getAdded() + job.getStats().getDeleted() + job.getStats().getModified();
-            int reviewTotal = Math.max(changedFiles, Json.intv(rs, "totalFiles", 0));
-            Map<String, Object> review = new LinkedHashMap<>(rs);
-            review.put("total", reviewTotal);
-            review.put("reviewed", Json.intv(rs, "reviewedFiles", 0));
-            review.put("inProgress", Json.intv(rs, "inProgressFiles", 0));
-            review.put("needsReview", Json.intv(rs, "needsReviewFiles", 0));
-            review.put("unreviewed", Json.intv(rs, "unreviewedFiles", 0));
-            review.put("notes", notes);
-            review.put("bookmarks", bookmarks);
-            review.put("filePercent", percentOf(Json.intv(rs, "reviewedFiles", 0), reviewTotal));
-            resp.put("reviewSummary", review);
-
-            Map<String, Object> ast = new LinkedHashMap<>();
-            int normalized = 0;
-            for (DecompiledUnit u : work.decompiled.values()) {
-                if (u != null && u.isOk() && u.getOldSource() != null && u.getNewSource() != null) normalized++;
-            }
-            ast.put("normalizedFiles", normalized);
-            ast.put("fallbackFiles", job.getAstFallbackFiles());
-            ast.put("ignoredChanges", job.getResult().formattedOnlyCount());
-            resp.put("astSummary", ast);
-            sendJson(ex, 200, resp);
+            int offset = Math.max(0, queryInt(ex, KEY_OFFSET, 0));
+            int limit = Math.max(1, Math.min(1000, queryInt(ex, KEY_LIMIT, 200)));
+            sendJson(ex, 200, insightPayload(job, offset, limit));
         } catch (Exception e) {
-            LOG.log(Level.WARNING, "洞察聚合失败 jobId=" + job.id, e);
+            LOG.log(Level.WARNING, e, () -> "洞察聚合失败 jobId=" + job.id);
             sendError(ex, 500, "洞察聚合失败: " + e.getMessage());
         }
+    }
+
+    /** 聚合洞察响应：API 兼容性 + 影响面 + 审阅进度 + AST 统计（条目分页裁剪，total 保留全量）。 */
+    private Map<String, Object> insightPayload(Job job, int offset, int limit) throws IOException {
+        Set<String> allKeys = collectAllKeys(job);
+        ApiCompat.Result compat = compatCache.get(job.id);
+        ImpactAnalyzer.Result impact = impactCache.get(job.id);
+        if (compat == null || impact == null) {
+            compat = loadInsightStatics(job);
+            impact = impactCache.get(job.id);
+        }
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("schemaVersion", "1.0");
+        resp.put(KEY_JOB_ID, job.id);
+        resp.put("generatedAt", java.time.OffsetDateTime.now().toString());
+        resp.put(KEY_SUMMARY, apiSummary(compat));
+        AiWorkCache work = getAiWork(job);
+        resp.put("apiCompat", compatJson(compat, offset, limit, work.decompiled, allKeys));
+        resp.put(CAT_IMPACT, impactJson(impact, offset, limit, allKeys));
+        resp.put("reviewSummary", reviewSummary(job));
+        resp.put("astSummary", astSummary(job, work));
+        return resp;
+    }
+
+    /** 全量差异 key 集合（含两侧状态）。 */
+    private static Set<String> collectAllKeys(Job job) {
+        Set<String> allKeys = new HashSet<>();
+        for (List<String> keys : job.getResult().getByStatus().values()) allKeys.addAll(keys);
+        return allKeys;
+    }
+
+    /** API 兼容性摘要段。 */
+    private static Map<String, Object> apiSummary(ApiCompat.Result compat) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        int breaking = compat.getRemoved() + compat.getSigChanged();
+        summary.put(CAT_BREAKING, breaking);
+        summary.put("removed", compat.getRemoved());
+        summary.put("signatureChanged", compat.getSigChanged());
+        summary.put(KEY_ADDED, compat.getAdded());
+        summary.put("maxLevel", maxCompatLevel(breaking, compat.getAdded()));
+        return summary;
+    }
+
+    /** 审阅进度摘要：四态计数 + 备注/书签 + 百分比。 */
+    private Map<String, Object> reviewSummary(Job job) throws IOException {
+        Map<String, Object> rvDoc = reviewStore.load(job.id).doc;
+        Map<String, Object> rs = ReviewStatusCalculator.summarize(rvDoc);
+        int notes = 0;
+        int bookmarks = 0;
+        Object files = rvDoc.get(KEY_FILES);
+        if (files instanceof Map<?, ?> fm) {
+            for (Object v : fm.values()) {
+                if (!(v instanceof Map<?, ?> file)) continue;
+                if (file.get("notes") instanceof List<?> nl) notes += nl.size();
+                if (file.get("bookmarks") instanceof List<?> bl) bookmarks += bl.size();
+            }
+        }
+        int changedFiles = job.getStats().getAdded() + job.getStats().getDeleted() + job.getStats().getModified();
+        int reviewTotal = Math.max(changedFiles, Json.intv(rs, "totalFiles", 0));
+        Map<String, Object> review = new LinkedHashMap<>(rs);
+        review.put(KEY_TOTAL, reviewTotal);
+        review.put("reviewed", Json.intv(rs, "reviewedFiles", 0));
+        review.put("inProgress", Json.intv(rs, "inProgressFiles", 0));
+        review.put("needsReview", Json.intv(rs, "needsReviewFiles", 0));
+        review.put("unreviewed", Json.intv(rs, "unreviewedFiles", 0));
+        review.put("notes", notes);
+        review.put("bookmarks", bookmarks);
+        review.put("filePercent", percentOf(Json.intv(rs, "reviewedFiles", 0), reviewTotal));
+        return review;
+    }
+
+    /** AST 统计段：双侧源码俱在的文件数、降级回退数、仅格式变更数。 */
+    private static Map<String, Object> astSummary(Job job, AiWorkCache work) {
+        Map<String, Object> ast = new LinkedHashMap<>();
+        int normalized = 0;
+        for (DecompiledUnit u : work.decompiled.values()) {
+            if (u != null && u.isOk() && u.getOldSource() != null && u.getNewSource() != null) normalized++;
+        }
+        ast.put("normalizedFiles", normalized);
+        ast.put("fallbackFiles", job.getAstFallbackFiles());
+        ast.put("ignoredChanges", job.getResult().formattedOnlyCount());
+        return ast;
+    }
+
+    /** 兼容性最高等级：BREAKING > ADDITIVE > NONE（避免嵌套三元拉高复杂度）。 */
+    private static String maxCompatLevel(int breaking, int added) {
+        if (breaking > 0) return LEVEL_BREAKING;
+        return added > 0 ? "ADDITIVE" : "NONE";
     }
 
     private Map<String, Object> compatJson(ApiCompat.Result compat, int offset, int limit,
                                            Map<String, DecompiledUnit> units, Set<String> allKeys) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("total", compat.items.size());
-        out.put("offset", offset);
-        out.put("limit", limit);
-        out.put("truncated", offset + limit < compat.items.size());
-        out.put("removed", compat.removed);
-        out.put("signatureChanged", compat.sigChanged);
-        out.put("added", compat.added);
+        out.put(KEY_TOTAL, compat.items.size());
+        out.put(KEY_OFFSET, offset);
+        out.put(KEY_LIMIT, limit);
+        out.put(KEY_TRUNCATED, offset + limit < compat.items.size());
+        out.put("removed", compat.getRemoved());
+        out.put("signatureChanged", compat.getSigChanged());
+        out.put(KEY_ADDED, compat.getAdded());
         Map<String, Object> summary = new LinkedHashMap<>();
-        int breaking = compat.removed + compat.sigChanged;
-        summary.put("breaking", breaking);
-        summary.put("maxLevel", breaking > 0 ? "BREAKING" : (compat.added > 0 ? "ADDITIVE" : "NONE"));
-        out.put("summary", summary);
+        int breaking = compat.getRemoved() + compat.getSigChanged();
+        summary.put(CAT_BREAKING, breaking);
+        summary.put("maxLevel", maxCompatLevel(breaking, compat.getAdded()));
+        out.put(KEY_SUMMARY, summary);
         List<Object> items = new ArrayList<>();
         for (int i = offset; i < compat.items.size() && items.size() < limit; i++) {
             ApiCompat.Item it = compat.items.get(i);
@@ -1222,7 +1284,7 @@ public final class BempServer {
                 case ADDED_API -> "api-added";
             });
             m.put("level", level);
-            m.put("className", it.cls);
+            m.put(KEY_CLASS_NAME, it.cls);
             m.put("class", it.cls);
             m.put("member", memberName(it.api));
             m.put("signature", it.api);
@@ -1231,104 +1293,127 @@ public final class BempServer {
                 case SIGNATURE_CHANGED -> "signature-changed";
                 case ADDED_API -> "api-added";
             });
-            m.put("sourceImpact", it.level == ApiCompat.Level.ADDED_API ? "COMPATIBLE" : "BREAKING");
-            m.put("binaryImpact", it.level == ApiCompat.Level.ADDED_API ? "COMPATIBLE" : "BREAKING");
+            m.put("sourceImpact", it.level == ApiCompat.Level.ADDED_API ? "COMPATIBLE" : LEVEL_BREAKING);
+            m.put("binaryImpact", it.level == ApiCompat.Level.ADDED_API ? "COMPATIBLE" : LEVEL_BREAKING);
             m.put("confidence", "deterministic");
             m.put("evidence", List.of("javac-signature:" + it.cls + "#" + it.api));
-            m.put("fileKey", fileKeyForClass(it.cls, units, allKeys));
+            m.put(KEY_FILE_KEY, fileKeyForClass(it.cls, units, allKeys));
             items.add(m);
         }
-        out.put("items", items);
+        out.put(KEY_ITEMS, items);
         return out;
     }
 
     private Map<String, Object> impactJson(ImpactAnalyzer.Result impact, int offset, int limit,
                                            Set<String> allKeys) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("total", impact.items.size());
-        out.put("offset", offset);
-        out.put("limit", limit);
-        out.put("truncated", offset + limit < impact.items.size());
-        out.put("critical", impact.critical);
-        out.put("high", impact.high);
-        out.put("medium", impact.medium);
-        out.put("low", impact.low);
+        out.put(KEY_TOTAL, impact.items.size());
+        out.put(KEY_OFFSET, offset);
+        out.put(KEY_LIMIT, limit);
+        out.put(KEY_TRUNCATED, offset + limit < impact.items.size());
+        out.put("critical", impact.getCritical());
+        out.put("high", impact.getHigh());
+        out.put("medium", impact.getMedium());
+        out.put("low", impact.getLow());
         out.put("maxRisk", impact.isEmpty() ? "NONE" : impact.maxRisk().name());
         List<Object> items = new ArrayList<>();
         for (int i = offset; i < impact.items.size() && items.size() < limit; i++) {
-            ImpactAnalyzer.ImpactItem it = impact.items.get(i);
-            Map<String, Object> m = new LinkedHashMap<>();
-            String rawClass = it.changedClass == null ? "" : it.changedClass;
-            // ImpactAnalyzer 的 changedClass 在部分路径下直接是差异树 key（com/x/Foo.class），
-            // 部分路径是点号类名；统一输出点号类名，并用原 key 直接回填 fileKey，避免跳转丢失。
-            String fileKey = rawClass;
-            String className = rawClass;
-            if (rawClass.contains("/")) {
-                if (rawClass.endsWith(".class")) {
-                    className = rawClass.substring(0, rawClass.length() - 6).replace('/', '.');
-                } else if (rawClass.endsWith(".java")) {
-                    className = rawClass.substring(0, rawClass.length() - 5).replace('/', '.');
-                } else {
-                    className = rawClass.replace('/', '.');
-                }
-            } else {
-                fileKey = fileKeyForClass(rawClass, null, allKeys);
-            }
-            m.put("id", "impact-" + i);
-            m.put("className", className);
-            m.put("changedClass", className);
-            m.put("status", it.status);
-            m.put("risk", it.risk.name());
-            m.put("reason", it.reason);
-            m.put("change", "class-contract");
-            m.put("confidence", "static");
-            m.put("fileKey", fileKey);
-            m.put("evidence", it.referencedBy.isEmpty() ? List.of("no-static-reference") : it.referencedBy);
-            List<Object> callers = new ArrayList<>();
-            for (String key : it.referencedBy) {
-                Map<String, Object> c = new LinkedHashMap<>();
-                String cls = key.endsWith(".java") ? key.substring(0, key.length() - 5)
-                        : (key.endsWith(".class") ? key.substring(0, key.length() - 6) : key);
-                c.put("className", cls.replace('/', '.'));
-                c.put("fileKey", key);
-                c.put("method", null);
-                c.put("line", null);
-                callers.add(c);
-            }
-            m.put("callers", callers);
-            m.put("entries", List.of());
-            m.put("tests", List.of());
-            items.add(m);
+            items.add(impactItem(impact.items.get(i), i, allKeys));
         }
-        out.put("items", items);
+        out.put(KEY_ITEMS, items);
         return out;
+    }
+
+    /** 单条影响面条目：类名规范化 + fileKey 回填 + 引用方证据链。 */
+    private static Map<String, Object> impactItem(ImpactAnalyzer.ImpactItem it, int index, Set<String> allKeys) {
+        String rawClass = it.changedClass == null ? "" : it.changedClass;
+        String[] cls = normalizeClass(rawClass, allKeys);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", "impact-" + index);
+        m.put(KEY_CLASS_NAME, cls[1]);
+        m.put("changedClass", cls[1]);
+        m.put(KEY_STATUS, it.status);
+        m.put("risk", it.risk.name());
+        m.put("reason", it.reason);
+        m.put("change", "class-contract");
+        m.put("confidence", "static");
+        m.put(KEY_FILE_KEY, cls[0]);
+        m.put("evidence", it.referencedBy.isEmpty() ? List.of("no-static-reference") : it.referencedBy);
+        m.put("callers", buildCallers(it.referencedBy));
+        m.put("entries", List.of());
+        m.put("tests", List.of());
+        return m;
+    }
+
+    /** 返回 [fileKey, 点号类名]：差异树 key 直接回填，其余按类名反查（避免跳转丢失）。 */
+    private static String[] normalizeClass(String rawClass, Set<String> allKeys) {
+        if (!rawClass.contains("/")) {
+            return new String[]{fileKeyForClass(rawClass, null, allKeys), rawClass};
+        }
+        String className;
+        if (rawClass.endsWith(EXT_CLASS)) {
+            className = rawClass.substring(0, rawClass.length() - 6).replace('/', '.');
+        } else if (rawClass.endsWith(EXT_JAVA)) {
+            className = rawClass.substring(0, rawClass.length() - 5).replace('/', '.');
+        } else {
+            className = rawClass.replace('/', '.');
+        }
+        return new String[]{rawClass, className};
+    }
+
+    /** 引用方证据链（className/fileKey 双字段，供前端跳转）。 */
+    private static List<Object> buildCallers(List<String> referencedBy) {
+        List<Object> callers = new ArrayList<>();
+        for (String key : referencedBy) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put(KEY_CLASS_NAME, callerClass(key));
+            c.put(KEY_FILE_KEY, key);
+            c.put("method", null);
+            c.put("line", null);
+            callers.add(c);
+        }
+        return callers;
+    }
+
+    /** 引用方 key → 点号类名（去 .java/.class 后缀）。 */
+    private static String callerClass(String key) {
+        String cls = key;
+        if (key.endsWith(EXT_JAVA)) {
+            cls = key.substring(0, key.length() - 5);
+        } else if (key.endsWith(EXT_CLASS)) {
+            cls = key.substring(0, key.length() - 6);
+        }
+        return cls.replace('/', '.');
     }
 
     private static String memberName(String api) {
         int paren = api.indexOf('(');
         int colon = api.indexOf(':');
-        int cut = paren > 0 ? paren : (colon > 0 ? colon : api.length());
+        int cut = paren;
+        if (cut <= 0) cut = colon > 0 ? colon : api.length();
         return api.substring(0, cut);
     }
 
     private static String fileKeyForClass(String cls, Map<String, DecompiledUnit> units, Set<String> allKeys) {
         if (cls == null) return null;
         String base = cls.replace('.', '/');
-        String javaKey = base + ".java";
-        String classKey = base + ".class";
-        if (units != null) {
-            for (String key : units.keySet()) {
-                if (key.equals(javaKey) || key.endsWith("/" + javaKey)) return key;
-                if (key.equals(classKey) || key.endsWith("/" + classKey)) return key;
-            }
-        }
-        if (allKeys != null) {
-            for (String key : allKeys) {
-                if (key.equals(javaKey) || key.endsWith("/" + javaKey)) return key;
-                if (key.equals(classKey) || key.endsWith("/" + classKey)) return key;
-            }
+        String found = findFileKey(units == null ? null : units.keySet(), base);
+        return found != null ? found : findFileKey(allKeys, base);
+    }
+
+    /** 在 key 集合中查 base.java/base.class（支持带目录前缀的 key）。 */
+    private static String findFileKey(Set<String> keys, String base) {
+        if (keys == null) return null;
+        String javaKey = base + EXT_JAVA;
+        String classKey = base + EXT_CLASS;
+        for (String key : keys) {
+            if (keyMatches(key, javaKey) || keyMatches(key, classKey)) return key;
         }
         return null;
+    }
+
+    private static boolean keyMatches(String key, String suffix) {
+        return key.equals(suffix) || key.endsWith("/" + suffix);
     }
 
     private static int percentOf(int part, int total) {
@@ -1341,12 +1426,12 @@ public final class BempServer {
         if (q == null || q.isEmpty()) return fallback;
         for (String pair : q.split("&")) {
             int eq = pair.indexOf('=');
-            if (eq <= 0) continue;
-            if (!name.equals(pair.substring(0, eq))) continue;
-            try {
-                return Integer.parseInt(pair.substring(eq + 1));
-            } catch (NumberFormatException ignored) {
-                return fallback;
+            if (eq > 0 && name.equals(pair.substring(0, eq))) {
+                try {
+                    return Integer.parseInt(pair.substring(eq + 1));
+                } catch (NumberFormatException ignored) {
+                    return fallback;
+                }
             }
         }
         return fallback;
@@ -1484,10 +1569,10 @@ public final class BempServer {
         // Mock/离线链路无 usage → usageCalls=0 不追加，行为与旧版一致。
         if (analyzer instanceof HttpAiAnalyzer http && http.getUsageCalls() > 0) {
             addStep(thinking, STAGE_THINKING, "AI 实际消耗：输入 " + http.getUsagePromptTokens()
-                    + " / 输出 " + http.getUsageCompletionTokens()
-                    + " tokens（" + http.getUsageCalls() + " 次调用）");
-            rep.setAiUsageLine("输入 " + http.getUsagePromptTokens() + " / 输出 "
-                    + http.getUsageCompletionTokens() + " tokens（" + http.getUsageCalls() + " 次调用）");
+                    + AI_USAGE_OUT + http.getUsageCompletionTokens()
+                    + AI_USAGE_TOKENS + http.getUsageCalls() + AI_USAGE_CALLS);
+            rep.setAiUsageLine("输入 " + http.getUsagePromptTokens() + AI_USAGE_OUT
+                    + http.getUsageCompletionTokens() + AI_USAGE_TOKENS + http.getUsageCalls() + AI_USAGE_CALLS);
             // 消耗行渲染进审计摘要：整体分析报告在此重渲染 footer；聚焦报告路径无审计摘要则跳过
             if (overallRisk) {
                 md = rep.render(job.getOldSnap(), job.getNewSnap(), job.getResult(), job.getStats(),
@@ -1559,8 +1644,8 @@ public final class BempServer {
         // FR-013：单文件分析的实际消耗（真实 LLM 才有 usage，Mock 链路 usageCalls=0 跳过）
         if (analyzer instanceof HttpAiAnalyzer http && http.getUsageCalls() > 0) {
             addStep(thinking, STAGE_THINKING, "AI 实际消耗：输入 " + http.getUsagePromptTokens()
-                    + " / 输出 " + http.getUsageCompletionTokens()
-                    + " tokens（" + http.getUsageCalls() + " 次调用）");
+                    + AI_USAGE_OUT + http.getUsageCompletionTokens()
+                    + AI_USAGE_TOKENS + http.getUsageCalls() + AI_USAGE_CALLS);
         }
         return new AiAnalysisResult(md, thinking);
     }
@@ -1796,7 +1881,7 @@ public final class BempServer {
 
     /** 导出记录列表（从 handleExportApi 抽出以降低其认知复杂度）。 */
     private void handleExportList(HttpExchange ex) throws IOException {
-        if (!ex.getRequestMethod().equals("GET")) { sendError(ex, 405, "仅支持 GET"); return; }
+        if (!ex.getRequestMethod().equals("GET")) { sendError(ex, 405, MSG_GET_ONLY); return; }
         List<Map<String, Object>> list = new ArrayList<>();
         for (ExportRecord r : exports.values()) list.add(exportToJson(r));
         list.sort((a, b) -> Long.compare((Long) b.get(KEY_CREATED_AT), (Long) a.get(KEY_CREATED_AT)));
@@ -1917,7 +2002,7 @@ public final class BempServer {
             sendError(ex, 409, MSG_NOT_DONE + job.getStatus());
             return;
         }
-        if (!ex.getRequestMethod().equals("POST")) { sendError(ex, 405, "仅支持 POST"); return; }
+        if (!ex.getRequestMethod().equals("POST")) { sendError(ex, 405, MSG_POST_ONLY); return; }
         Map<String, Object> reqBody = Json.parseObject(readBody(ex));
         // T02742：导出粒度（all=增量全量 / jar=变化 jar / class=变化 class）；缺省回退 all 保持向后兼容。
         String granularity = Json.str(reqBody, "granularity", "all");
@@ -2026,7 +2111,7 @@ public final class BempServer {
                     category = Json.str(req, KEY_CATEGORY, null);
                     prompt = Json.str(req, KEY_PROMPT, null);
                     // 差异树右键「AI功能总结」：仅聚焦该文件，走单文件管线而非全量分析
-                    fileKey = Json.str(req, "fileKey", null);
+                    fileKey = Json.str(req, KEY_FILE_KEY, null);
                     // 复合键（归档内部条目）的权威变更类型由前端树节点透传（评审 H1）
                     fileStatus = Json.str(req, "fileStatus", null);
                 }
@@ -2295,7 +2380,7 @@ public final class BempServer {
             return;
         }
         if (!"POST".equals(ex.getRequestMethod())) {
-            sendError(ex, 405, "仅支持 POST");
+            sendError(ex, 405, MSG_POST_ONLY);
             return;
         }
         String body = readBody(ex);
@@ -2526,7 +2611,7 @@ public final class BempServer {
     /** T06223：Launchpad 空态一键示例包，返回内置 sample_src 的绝对路径（只读，不落库）。 */
     private void handleSample(HttpExchange ex) throws IOException {
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            sendError(ex, 405, "仅支持 GET");
+            sendError(ex, 405, MSG_GET_ONLY);
             return;
         }
         Path base = findSampleDir();
@@ -2538,9 +2623,9 @@ public final class BempServer {
         }
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("label", "InvoiceService 示例");
-        resp.put("leftType", "folder");
-        resp.put("leftPath", left.toString());
-        resp.put("rightPath", right.toString());
+        resp.put(KEY_LEFT_TYPE, MODE_FOLDER);
+        resp.put(KEY_LEFT_PATH, left.toString());
+        resp.put(KEY_RIGHT_PATH, right.toString());
         resp.put("description", "内置小样本：v1 → v2 的 Java 服务变更，一键比对并生成报告");
         sendJson(ex, 200, resp);
     }
@@ -2593,10 +2678,22 @@ public final class BempServer {
     // ---------------- 临时文件清理（手动 + 退出兜底） ----------------
 
     /**
-     * 清理跳过最近 30s 内仍有变动的临时文件/目录：它们可能正在被解包、导出或下发，
+     * 清理跳过最近 5 分钟内仍有变动的临时文件/目录：它们可能正在被解包、导出或下发，
      * 立即删除会截断进行中的响应（声明了 Content-Length 却读不到数据 → 客户端挂到 60s）。
+     * 30s 对大包解压/导出过短，改为 5 分钟后仍只回收登记过的 BempDiff 产物。
      */
-    private static final long CLEANUP_FRESH_MS = 30_000;
+    private static final long CLEANUP_FRESH_MS = 5 * 60_000L;
+
+    /** 仅允许回收本工具创建的临时目录前缀，避免误删同名前缀的用户/测试数据。 */
+    private static final String[] CLEANUP_DIR_PREFIXES = {
+            "bempdiff-unpack", "bempdiff-export-"
+    };
+
+    /** 仅允许回收本工具创建的临时文件前缀。 */
+    private static final String[] CLEANUP_FILE_PREFIXES = {
+            "bempdiff-cls-", "bempdiff-archdiff-", "bempdiff-entry-",
+            "bempdiff-libjar-", "bempdiff-nested-"
+    };
 
     /** 清理结果（供 API 返回）。 */
     public static final class CleanupResult {
@@ -2644,7 +2741,7 @@ public final class BempServer {
             return;
         }
         if (!ex.getRequestMethod().equals("GET")) {
-            sendError(ex, 405, "仅支持 GET");
+            sendError(ex, 405, MSG_GET_ONLY);
             return;
         }
         Path work = null;
@@ -2659,7 +2756,7 @@ public final class BempServer {
             ex.getResponseHeaders().add("Content-Disposition",
                     "attachment; filename=\"bempdiff-diag-"
                             + java.time.LocalDate.now() + ".zip\"");
-            sendFile(ex, 200, "application/zip", zip);
+            sendFile(ex, 200, MIME_ZIP, zip);
         } catch (Exception e) {
             LOG.log(Level.WARNING, "诊断包生成失败", e);
             // sendFile 内部已写响应头时不能再 sendError（HttpServer 会抛 IllegalStateException），
@@ -2676,7 +2773,7 @@ public final class BempServer {
     /**
      * 全量回收临时文件（手动清理按钮与退出 hook 共用同一入口，保证行为一致）。
      * 范围（白名单，绝不触碰无关文件）：
-     *  - 系统临时目录下所有 bempdiff-* 前缀文件与目录（含解包/测试/导出等残留）；
+     *  - 系统临时目录下登记过前缀的 BempDiff 临时文件/目录（不再匹配任意 bempdiff-*）；
      *  - 无任何在册 job 引用的 .bempdiff/runtime 孤儿目录（进行中解压的 job 持目录引用 → 自动跳过，不中断任务）；
      *  - 超过 3 天的运行日志。
      * 不回收反编译缓存 decompile-cache（有重建价值的缓存，交由自身 LRU/容量机制管理）。
@@ -2691,7 +2788,7 @@ public final class BempServer {
                 (int) (t[1] + rt[1] + lg[1]), (int) (t[2] + rt[2] + lg[2]));
     }
 
-    /** 段1：回收系统临时目录下 bempdiff-* 残留。返回 {freedBytes, fileCount, dirCount}。 */
+    /** 段1：回收系统临时目录下登记前缀的 BempDiff 残留。返回 {freedBytes, fileCount, dirCount}。 */
     private long[] cleanupSystemTemp() {
         long[] st = {0, 0, 0}; // freedBytes, fileCount, dirCount 三元素
         String osTemp = System.getProperty("java.io.tmpdir");
@@ -2701,24 +2798,38 @@ public final class BempServer {
         try (java.util.stream.Stream<Path> s = Files.list(t)) {
             for (Path p : (Iterable<Path>) s::iterator) {
                 String n = p.getFileName().toString();
-                if (!n.startsWith("bempdiff-")) continue; // 白名单前缀，防误删
-                // 刚创建/刚写入的产物可能仍被解包或下发流程持有，跳过留给下一轮清理。
-                if (System.currentTimeMillis() - lastModifiedMs(p) < CLEANUP_FRESH_MS) continue;
-                // 目录统一按 bempdiff- 前缀回收。此前仅认 bempdiff-unpack-*，会漏掉测试残留的
-                // bempdiff-folderdiff/logs/ut、解包目录 bempdiff-unpack<随机>(createTempDirectory
-                // 前缀无连字符) 等本工具临时产物；前缀白名单已保证只动 BempDiff 自己的目录。
-                if (Files.isDirectory(p)) {
-                    long sz = treeSizeOf(p);
-                    deleteTree(p);
-                    if (!Files.exists(p)) { st[0] += sz; st[2]++; }
-                } else {
-                    // 文件同样按 bempdiff- 前缀回收。扩展不限于 class/bin/jar/zip，否则
-                    // bempdiff-*.sh 等临时文件会永久残留(曾被实测漏清)。删除与计数委派 tryDeleteAndCount（消除 S1141 内层 try）。
-                    tryDeleteAndCount(p, st);
+                long ageMs = System.currentTimeMillis() - lastModifiedMs(p);
+                // 只回收登记过的本工具产物；刚写入的留给下一轮，避免截断进行中的解包/下发。
+                if (isOwnedTempEntry(p, n) && ageMs >= CLEANUP_FRESH_MS) {
+                    cleanupTempEntry(p, st);
                 }
             }
         } catch (Exception ignored) { /* 目录遍历失败静默，不阻断其余段清理 */ }
         return st;
+    }
+
+    /** 目录/文件分别按登记前缀判定，避免 `bempdiff-*` 宽匹配误删用户或测试目录。 */
+    private static boolean isOwnedTempEntry(Path p, String name) {
+        String[] prefixes = Files.isDirectory(p) ? CLEANUP_DIR_PREFIXES : CLEANUP_FILE_PREFIXES;
+        for (String prefix : prefixes) {
+            if (name.startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
+    /** 单个登记前缀临时产物回收：目录按树体积统计，文件走删除计数。 */
+    private static void cleanupTempEntry(Path p, long[] st) {
+        // 调用方已通过 isOwnedTempEntry 校验；目录/文件统一按登记前缀回收，
+        // 不再使用 `bempdiff-*` 宽匹配。
+        if (Files.isDirectory(p)) {
+            long sz = treeSizeOf(p);
+            deleteTree(p);
+            if (!Files.exists(p)) { st[0] += sz; st[2]++; }
+            return;
+        }
+        // 扩展不限于 class/bin/jar/zip，否则登记前缀的临时文件会永久残留；
+        // 删除与计数委派 tryDeleteAndCount（消除 S1141 内层 try）。
+        tryDeleteAndCount(p, st);
     }
 
     /** 段2：回收无在册 job 引用的 runtime 孤儿目录。返回 {freedBytes, fileCount, dirCount}。 */
@@ -2962,8 +3073,8 @@ public final class BempServer {
             pm.put("depCount", c.getDependencies() == null ? 0 : c.getDependencies().size());
             pm.put("fileCount", e.getJavaFileCount());
             if (c.getAnalyzedFiles() > 0) pm.put("analyzedFiles", c.getAnalyzedFiles());
-            if (c.isTruncated()) pm.put("truncated", true);
-            pm.put("summary", c.getSummary());
+            if (c.isTruncated()) pm.put(KEY_TRUNCATED, true);
+            pm.put(KEY_SUMMARY, c.getSummary());
             projects.add(pm);
             totalJava += e.getJavaFileCount();
         }
@@ -3147,7 +3258,7 @@ public final class BempServer {
                 items.add(it);
             }
             Map<String, Object> resp = new LinkedHashMap<>();
-            resp.put("items", items);
+            resp.put(KEY_ITEMS, items);
             resp.put("coverage", cands.size());
             resp.put("totalChanged", job.getResult().get(DiffStatus.ADDED).size()
                     + job.getResult().get(DiffStatus.MODIFIED).size() + job.getResult().get(DiffStatus.DELETED).size());
@@ -3187,7 +3298,7 @@ public final class BempServer {
                     category = Json.str(req, KEY_CATEGORY, null);
                     prompt = Json.str(req, KEY_PROMPT, null);
                     projDir = Json.str(req, KEY_PROJECT_DIR, null);
-                    fileKey = Json.str(req, "fileKey", null);
+                    fileKey = Json.str(req, KEY_FILE_KEY, null);
                 }
             }
             // 前端未显式传 projectDir 时回退到配置中心的项目上下文设置（与 runAiAnalysis 口径一致）。

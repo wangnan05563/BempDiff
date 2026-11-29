@@ -78,7 +78,9 @@ public final class ProjectContextService {
         CONTEXT_SCAN_POOL.execute(() -> {
             try {
                 future.complete(resolveUncached(projDir));
-            } catch (Throwable t) {
+            } catch (Exception | Error t) {
+                // 必须覆盖 Throwable 语义：否则 OOM/StackOverflow 等 Error 会让 future
+                // 永远不完成，pending.join() 及其后续请求将永久挂起。// NOSONAR(S1181)
                 future.completeExceptionally(t);
             }
         });

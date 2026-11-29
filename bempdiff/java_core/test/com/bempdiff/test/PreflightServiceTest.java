@@ -131,11 +131,46 @@ public final class PreflightServiceTest {
         }
     }
 
+    /**
+     * M1 边界回归：恰好 SCAN_ENTRY_CAP 条非目录条目、尾部还有目录条目时，不应误报 capped。
+     */
+    public void testExactlyScanCapIsNotCapped() throws Exception {
+        Path tmp = Files.createTempDirectory("bdf-pf-cap");
+        try {
+            Path bigZip = writeZipEntries(tmp.resolve("big.zip"), PreflightService.SCAN_ENTRY_CAP);
+            Path smallZip = writeZip(tmp.resolve("small.zip"), "a.txt", "a");
+            Map<String, Object> r = PreflightService.check(bigZip.toString(), smallZip.toString(), "package", null);
+            Asserts.assertTrue("大包本身应可读", (Boolean) r.get("ok"));
+            Map<?, ?> left = (Map<?, ?>) r.get("left");
+            Asserts.assertEquals("条目数应为 cap", (long) PreflightService.SCAN_ENTRY_CAP,
+                    ((Number) left.get("entries")).longValue());
+            Asserts.assertFalse("恰好 cap 不应标记 capped", (Boolean) left.get("capped"));
+            Asserts.assertFalse("不应出现 50,000+ 告警",
+                    String.join("|", (List<String>) r.get("warnings")).contains("50,000+"));
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
     private static Path writeZip(Path file, String entry, String content) throws IOException {
         try (OutputStream os = Files.newOutputStream(file);
              ZipOutputStream zos = new ZipOutputStream(os)) {
             zos.putNextEntry(new ZipEntry(entry));
             zos.write(content.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        return file;
+    }
+
+    private static Path writeZipEntries(Path file, int count) throws IOException {
+        try (OutputStream os = Files.newOutputStream(file);
+             ZipOutputStream zos = new ZipOutputStream(os)) {
+            for (int i = 0; i < count; i++) {
+                zos.putNextEntry(new ZipEntry("entry-" + i + ".txt"));
+                zos.closeEntry();
+            }
+            // 尾部目录条目不计入扫描上限；用于覆盖“恰好 cap 个文件 + 目录”的边界。
+            zos.putNextEntry(new ZipEntry("tail-dir/"));
             zos.closeEntry();
         }
         return file;

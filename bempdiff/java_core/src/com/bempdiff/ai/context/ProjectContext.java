@@ -13,6 +13,8 @@ import java.util.Map;
  */
 public final class ProjectContext {
 
+    private static final String KEY_ANALYZED_FILES = "analyzedFiles";
+
     private final String rootPath;
     private final String buildSystem;      // "Maven"/"Gradle"/"npm"/"none" 等
     private final List<String> modules;     // 模块名/相对路径
@@ -113,7 +115,7 @@ public final class ProjectContext {
         m.put("techStack", techStack);
         m.put("conventions", conventions);
         m.put("summary", summary);
-        m.put("analyzedFiles", analyzedFiles);
+        m.put(KEY_ANALYZED_FILES, analyzedFiles);
         m.put("truncated", truncated);
         return m;
     }
@@ -130,7 +132,7 @@ public final class ProjectContext {
                 strList(m.get("techStack")),
                 strList(m.get("conventions")),
                 str(m.get("summary")),
-                (m.get("analyzedFiles") instanceof Number) ? ((Number) m.get("analyzedFiles")).intValue() : 0,
+                (m.get(KEY_ANALYZED_FILES) instanceof Number) ? ((Number) m.get(KEY_ANALYZED_FILES)).intValue() : 0,
                 Boolean.TRUE.equals(m.get("truncated")));
     }
 

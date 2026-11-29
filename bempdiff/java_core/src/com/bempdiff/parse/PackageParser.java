@@ -18,6 +18,7 @@ import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -39,6 +40,25 @@ public final class PackageParser {
 
     private static final Logger LOG = Logger.getLogger(PackageParser.class.getName());
     private static final String CLASS_EXT = ".class";
+
+    /** 顶层归档容器扩展名（.jar 单独走 JAR 链路）。 */
+    private static final Set<String> ARCHIVE_EXT = Set.of(
+            ".zip", ".war", ".ear", ".tar", ".tar.gz", ".tgz");
+    private static final Set<String> JSP_EXT = Set.of(".jsp", ".jspx", ".tag", ".tagx");
+    /** 文本配置/描述符/模板扩展名（内容级 diff）。 */
+    private static final Set<String> CONFIG_EXT = Set.of(
+            ".mf", ".xml", ".properties", ".yml", ".yaml", ".json", ".conf", ".cfg",
+            ".tld", ".xhtml", ".wsdl", ".xsl", ".xslt", ".dtd", ".vm", ".ftl",
+            ".ini", ".toml", ".txt", ".csv", ".sh");
+    /** Office 文档（OpenXML 与旧版二进制 OLE）。 */
+    private static final Set<String> OFFICE_EXT = Set.of(
+            ".docx", ".docm", ".dotx", ".xlsx", ".xlsm", ".xltx", ".pptx", ".pptm",
+            ".doc", ".xls", ".ppt");
+    private static final Set<String> HTML_EXT = Set.of(".html", ".htm");
+    /** 二进制静态资源（图片/字体/原生库）。 */
+    private static final Set<String> STATIC_EXT = Set.of(
+            ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".svg", ".woff",
+            ".woff2", ".ttf", ".eot", ".so", ".dll", ".exe");
 
     /** 硬上限：单条目字节上限，防御 zip bomb（声明 size 与实际读取均受此约束）。
      *  与 NestedUnpacker/ParseConfig 共用同一来源，避免"顶层大 war 被解析丢弃、嵌套却放行"的口径分裂。 */
@@ -99,8 +119,7 @@ public final class PackageParser {
         }
     }
 
-    private void processNonLibEntries(ZipFile zf, Prefixes prefixes, PackageType type, boolean expandAll,
-                                      ParseConfig cfg,
+    private void processNonLibEntries(ZipFile zf, Prefixes prefixes, PackageType type,
                                       Map<String, LogicalEntry> entries, Set<String> topDirs) throws IOException {
         Enumeration<? extends ZipEntry> en = zf.entries(); // NOSONAR java:S5042 — 复核通过：解析归档是本比对工具核心功能；zip 炸弹/深解已由声明大小熔断（HARD_CAP/maxEntryBytes）+条目数上限+流式读取兜底
         while (en.hasMoreElements()) {
@@ -111,7 +130,7 @@ public final class PackageParser {
             }
             try {
                 addFromZip(zf, e, n,
-                        layerForEntry(n, prefixes.classesPrefix, type, expandAll, cfg), entries, topDirs);
+                        layerForEntry(n, prefixes.classesPrefix, type), entries, topDirs);
             } catch (IOException bad) {
                 LOG.warning("[隔离] 跳过可疑条目（已拒绝，不影响其余比对）: " + bad.getMessage());
             }
@@ -125,21 +144,18 @@ public final class PackageParser {
     }
 
     /** 根据条目名和配置确定 Layer 层级，不依赖 ZipFile/ZipEntry/entries。 */
-    private static Layer layerForEntry(String n, String classesPrefix,
-                                        PackageType type, boolean expandAll, ParseConfig cfg) {
+    private static Layer layerForEntry(String n, String classesPrefix, PackageType type) {
         boolean isJarClass = type == PackageType.JAR && n.endsWith(CLASS_EXT);
         boolean isPrefixed = classesPrefix != null && n.startsWith(classesPrefix);
-        if (isJarClass) {
-            // 普通 jar：顶层 class 属于该构件自身，默认 L1（报告/导出/AI 默认可见）。
-            // 内嵌 lib/*.jar 的 class 由 handleLibJar 单独判定，仍按内部前缀/expandAll 收敛。
-            return Layer.L1;
-        } else if (isPrefixed) {
+        if (isJarClass || isPrefixed) {
+            // 普通 jar 顶层 class 属于该构件自身，默认 L1（报告/导出/AI 默认可见）；
+            // 内嵌 lib/*.jar 的 class 由 handleLibJar 单独判定，仍按内部前缀收敛。
             return Layer.L1;
         }
         return Layer.L0;
     }
 
-    public PackageSnapshot parse(Path file, ParseConfig cfg, boolean expandAll) throws IOException {
+    public PackageSnapshot parse(Path file, ParseConfig cfg, boolean expandAll) throws IOException { // NOSONAR(S1172) - 保留参数以兼容既有调用方（expandAll 语义已并入 L1 规则）
         setActiveIgnores(cfg.getIgnoreExtensions()); // 比对级忽略扩展名：解析收集阶段统一启用
         PackageType type = detectType(file);
         try (ZipFile zf = new ZipFile(file.toFile())) {
@@ -155,7 +171,7 @@ public final class PackageParser {
             }
 
             // 第二遍：非 lib 条目
-            processNonLibEntries(zf, prefixes, type, expandAll, cfg, entries, topDirs);
+            processNonLibEntries(zf, prefixes, type, entries, topDirs);
 
             String version = pickBestVersion(extractVersion(zf), extractVersionFromFileName(file));
             return new PackageSnapshot(file, type, version, entries);
@@ -490,60 +506,36 @@ public final class PackageParser {
     // ----------------------------- 工具 -----------------------------
 
     public static FileClass classify(String name) {
-        if (name.endsWith(CLASS_EXT)) return FileClass.CLASS;
-        if (name.endsWith(".jar")) return FileClass.JAR;
-        // 顶层归档压缩包：jar/war/ear/tgz 是一类"字节级不可读"的容器，
-        // 不能走 FrontendTextDiff（解码二进制为文本会让 JS 状态机长时间空转），
-        // 单独归到 FileClass.ARCHIVE 并由 ArchiveDiff 做"条目清单"diff。
-        // 注意：.jar 仍归 JAR（库 jar 已有专门链路；war 内的 lib jar 也按此规则）。
-        String lower = name.toLowerCase();
-        if (isArchiveExt(lower))
-            return FileClass.ARCHIVE;
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(CLASS_EXT)) return FileClass.CLASS;
+        if (lower.endsWith(".jar")) return FileClass.JAR;
+        // 顶层归档压缩包：jar/war/ear/tgz 是字节级不可读的容器，不能走 FrontendTextDiff
+        //（解码二进制为文本会让 JS 状态机长时间空转），单独归到 ARCHIVE 由 ArchiveDiff 做条目清单 diff。
+        if (endsWithAny(lower, ARCHIVE_EXT)) return FileClass.ARCHIVE;
         // JSP 页面/标签文件：服务端文本，需内容级逐行 diff（必须先于 CONFIG 判定，
         // 否则 .jspx 等 XML 语法变体会被 CONFIG 抢走）。
-        if (name.endsWith(".jsp") || name.endsWith(".jspx")
-                || name.endsWith(".tag") || name.endsWith(".tagx")) return FileClass.JSP;
+        if (endsWithAny(lower, JSP_EXT)) return FileClass.JSP;
         // Java 源码（目录模式常见；包内也可能带源码）：作为文本源码纳入内容级 diff 与报告。
-        // 必须先于 CONFIG/OTHER 判定，保证目录模式不把 .java 标成 OTHER。
         if (lower.endsWith(".java")) return FileClass.JAVA;
-        // 文本配置 / 描述符 / 模板：纳入内容 diff（XML/Properties/YAML/JSON/TLD/XHTML/WS
-        // DL/XSL/模板语言等）；.svg 视作图片（二进制 sha 比对，见下方 STATIC）。
-        // .mf（META-INF/MANIFEST.MF 等约定大写）也归 CONFIG 并走 FrontendTextDiff，
-        // 否则 ArchiveTree.computeInnerEntry 走 isTextDiffable() 守卫失败，错误为
-        // 「该文件无法反编译（引擎：none）」。
-        if (lower.endsWith(".mf") || name.endsWith(".xml") || name.endsWith(".properties") || name.endsWith(".yml")
-                || name.endsWith(".yaml") || name.endsWith(".json") || name.endsWith(".conf")
-                || name.endsWith(".cfg") || name.endsWith(".tld") || name.endsWith(".xhtml")
-                || name.endsWith(".wsdl") || name.endsWith(".xsl") || name.endsWith(".xslt")
-                || name.endsWith(".dtd") || name.endsWith(".vm") || name.endsWith(".ftl")
-                || name.endsWith(".ini") || name.endsWith(".toml") || name.endsWith(".txt")
-                || name.endsWith(".csv") || lower.endsWith(".sh")) return FileClass.CONFIG;
-        // Office 文档（OpenXML zip 与旧版二进制 OLE）：由 OfficeTextDiff 解析内容做文本 diff。
-        // 与 CONFIG 并列在 JSP/前端源码判定之前，避免 .xlsx 等被 STATIC 抢走仅做 sha 比对。
-        if (lower.endsWith(".docx") || lower.endsWith(".docm") || lower.endsWith(".dotx")
-                || lower.endsWith(".xlsx") || lower.endsWith(".xlsm") || lower.endsWith(".xltx")
-                || lower.endsWith(".pptx") || lower.endsWith(".pptm")
-                || lower.endsWith(".doc") || lower.endsWith(".xls") || lower.endsWith(".ppt"))
-            return FileClass.OFFICE;
-        // 前端源码文本：纳入内容 diff 与 AI 分析（FR4.4 增强）
-        if (name.endsWith(".js")) return FileClass.JS;
-        if (name.endsWith(".html") || name.endsWith(".htm")) return FileClass.HTML;
-        if (name.endsWith(".css")) return FileClass.CSS;
+        // 文本配置 / 描述符 / 模板：纳入内容 diff；.svg 归 STATIC（图片按哈希比对）。
+        if (endsWithAny(lower, CONFIG_EXT)) return FileClass.CONFIG;
+        // Office 文档：由 OfficeTextDiff 解析内容做文本 diff，先于 STATIC 判定。
+        if (endsWithAny(lower, OFFICE_EXT)) return FileClass.OFFICE;
+        // 前端源码文本：纳入内容 diff 与 AI 分析（FR4.4 增强）。
+        if (lower.endsWith(".js")) return FileClass.JS;
+        if (endsWithAny(lower, HTML_EXT)) return FileClass.HTML;
+        if (lower.endsWith(".css")) return FileClass.CSS;
         // 二进制静态资源（图片/字体/原生库）：仅比对存在性 + sha256（FR4.8）。
-        // 图片按需求以哈希/字节级比对，故 .svg 也归入此处（视为图片资源）。
-        if (name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg")
-                || name.endsWith(".gif") || name.endsWith(".bmp") || name.endsWith(".ico")
-                || name.endsWith(".webp") || name.endsWith(".svg") || name.endsWith(".woff")
-                || name.endsWith(".woff2") || name.endsWith(".ttf") || name.endsWith(".eot")
-                || name.endsWith(".so") || name.endsWith(".dll") || name.endsWith(".exe"))
-            return FileClass.STATIC;
+        if (endsWithAny(lower, STATIC_EXT)) return FileClass.STATIC;
         return FileClass.OTHER;
     }
 
-    /** 顶层归档压缩包扩展名判定（.jar 单独走 JAR 链路，故排除在外）。 */
-    private static boolean isArchiveExt(String lower) {
-        return lower.endsWith(".zip") || lower.endsWith(".war") || lower.endsWith(".ear")
-                || lower.endsWith(".tar") || lower.endsWith(".tar.gz") || lower.endsWith(".tgz");
+    /** 后缀集合判定（逐项 endsWith，避免超长 || 链抬高认知复杂度）。 */
+    private static boolean endsWithAny(String lower, Set<String> exts) {
+        for (String ext : exts) {
+            if (lower.endsWith(ext)) return true;
+        }
+        return false;
     }
 
     private static boolean startsWithAny(String s, List<String> prefixes) {

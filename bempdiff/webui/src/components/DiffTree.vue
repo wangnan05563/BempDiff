@@ -1314,7 +1314,7 @@ function ruleTypeLabel(t) {
 }
 .dt-chip span { color: var(--bs-secondary-color); margin-left: .18rem; font-variant-numeric: tabular-nums; }
 .dt-chip:hover { background: var(--bs-tertiary-bg); }
-.dt-chip.active { background: var(--bs-primary); border-color: var(--bs-primary); color: #fff; }
+.dt-chip.active { background: var(--bs-primary); border-color: var(--bs-primary); color: var(--bs-white); }
 .dt-chip.active span { color: rgba(255,255,255,.82); }
 .dt-chip-risk.active { background: var(--bs-danger); border-color: var(--bs-danger); }
 .dt-chip.disabled { opacity: .55; cursor: not-allowed; }

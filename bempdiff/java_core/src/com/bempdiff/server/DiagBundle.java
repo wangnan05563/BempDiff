@@ -36,12 +36,14 @@ public final class DiagBundle { // NOSONAR - 单一职责：诊断包构建器
     /** 单个日志文件最多入包的尾部字节数（出错现场通常在日志尾部）。 */
     public static final int LOG_TAIL_BYTES = 256 * 1024;
 
+    private static final String JSON_FIELD_END = "\",\n";
+
     /** 密钥/凭证字面量：Bearer 头、key=value 与 sk- 前缀三类高置信模式，宁可多脱不可漏脱。 */
     private static final Pattern P_BEARER = Pattern.compile(
-            "(?i)(bearer\\s+)([A-Za-z0-9._~+/\\-]+=*)");
+            "(?i)(bearer\\s+)([A-Z0-9._~+/\\-]+=*)");
     private static final String BEARER_REPL = "$1<redacted>";
     private static final Pattern P_CRED_KV = Pattern.compile(
-            "(?i)((?:api[_-]?key|apikey|authorization|token|bearer|secret|password)\\s*[:=]\\s*)(\\S+)");
+            "(?i)((?:api[_-]?key|authorization|token|bearer|secret|password)\\s*[:=]\\s*)(\\S+)");
     private static final String CRED_REPL = "$1<redacted>";
     private static final Pattern P_SK = Pattern.compile("sk-[A-Za-z0-9_\\-]{8,}");
     private static final String SK_REPL = "sk-<redacted>";
@@ -79,15 +81,15 @@ public final class DiagBundle { // NOSONAR - 单一职责：诊断包构建器
     static byte[] envJson() {
         Runtime rt = Runtime.getRuntime();
         StringBuilder sb = new StringBuilder("{\n");
-        sb.append("  \"generatedAt\": \"").append(now()).append("\",\n");
+        sb.append("  \"generatedAt\": \"").append(now()).append(JSON_FIELD_END);
         sb.append("  \"app\": \"bempdiff\",\n");
-        sb.append("  \"javaVersion\": \"").append(sys("java.version")).append("\",\n");
-        sb.append("  \"javaVendor\": \"").append(sys("java.vm.vendor")).append("\",\n");
-        sb.append("  \"osName\": \"").append(sys("os.name")).append("\",\n");
-        sb.append("  \"osArch\": \"").append(sys("os.arch")).append("\",\n");
-        sb.append("  \"osVersion\": \"").append(sys("os.version")).append("\",\n");
-        sb.append("  \"userLanguage\": \"").append(sys("user.language")).append("\",\n");
-        sb.append("  \"fileEncoding\": \"").append(sys("file.encoding")).append("\",\n");
+        sb.append("  \"javaVersion\": \"").append(sys("java.version")).append(JSON_FIELD_END);
+        sb.append("  \"javaVendor\": \"").append(sys("java.vm.vendor")).append(JSON_FIELD_END);
+        sb.append("  \"osName\": \"").append(sys("os.name")).append(JSON_FIELD_END);
+        sb.append("  \"osArch\": \"").append(sys("os.arch")).append(JSON_FIELD_END);
+        sb.append("  \"osVersion\": \"").append(sys("os.version")).append(JSON_FIELD_END);
+        sb.append("  \"userLanguage\": \"").append(sys("user.language")).append(JSON_FIELD_END);
+        sb.append("  \"fileEncoding\": \"").append(sys("file.encoding")).append(JSON_FIELD_END);
         sb.append("  \"processors\": ").append(rt.availableProcessors()).append(",\n");
         sb.append("  \"maxMemoryBytes\": ").append(rt.maxMemory()).append("\n");
         sb.append("}\n");
