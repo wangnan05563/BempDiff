@@ -396,7 +396,7 @@ public final class DiffTest {
         Asserts.assertEquals("1.5 万版本改名文件应全部折叠为未变", n, r.get(DiffStatus.UNCHANGED).size());
         Asserts.assertEquals("不应残留新增", 0, r.get(DiffStatus.ADDED).size());
         Asserts.assertEquals("不应残留删除", 0, r.get(DiffStatus.DELETED).size());
-        Asserts.assertTrue("近 O(N) 完成（阈值宽松，仅挡 O(n²) 卡死）", ms < 5_000);
+        Asserts.assertTrue("近 O(N) 完成（阈值 5s，实测 " + ms + "ms；仅挡 O(n²) 卡死）", ms < 5_000);
     }
 
     /** 超大文件（LCS 单元格超限）→ 退化为线性 diff：不 OOM、输出有界、含增删行。 */
