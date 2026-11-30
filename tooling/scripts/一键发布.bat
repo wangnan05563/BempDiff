@@ -145,7 +145,9 @@ if defined GH_DRY_RUN ( echo   [DRY-RUN] no Release will be created / no asset u
 REM Explicitly set version as the Release tag (does not rely on a git tag existing)
 set "GH_TAG=%VER%"
 
-REM Publish (token is picked up from git credential store by publish-release.py)
+REM publish-release.py loads .env from the repository root.
+cd /d "%REPO_ROOT%"
+REM Publish (token is picked up from root .env or git credential store by publish-release.py)
 "%PYEXE%" "%PUBLISH_PY%" "%SETUP_EXE%" "%NOTES%" "BempDiff-%VER%-setup.exe"
 if errorlevel 1 ( echo [FAIL] publish failed - check network / github.com token in git credentials & exit /b 1 )
 
