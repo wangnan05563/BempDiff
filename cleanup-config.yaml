@@ -219,8 +219,16 @@ archive:
   gitignore_path: ".gitignore"
   auto_update_gitignore: true
 
+# ---------- 隔离区（移动而非删除）----------
 quarantine:
-  dir: "D:/code/otherProjects/.bempdiff-cleanup-quarantine"
+  # 路径基准：相对 workspace.root（= 本配置文件所在目录）解析，禁止写机器相关的绝对路径。
+  # ".." 指向工作区外 —— 隔离才真正释放工作区体积（SKILL.md 建议 outside-root）。
+  # 本值等价于旧的 D:/code/otherProjects/.bempdiff-cleanup-quarantine，
+  # 11-29 已隔离的 20261129-213337/ 及其 restore.py 继续可用，无需迁移。
+  # 临时改用其他位置时设置环境变量 BEMPDIFF_CLEANUP_QUARANTINE_DIR（绝对或相对路径均可），
+  # 由 workspace-cleanup 的路径解析规则优先取用；未设置时回退到本值。
+  dir: "../.bempdiff-cleanup-quarantine"
+  dir_env: "BEMPDIFF_CLEANUP_QUARANTINE_DIR"
   retention_hours: 720
   gitignore: true
   manifest_fields:
