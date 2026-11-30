@@ -46,9 +46,12 @@ tmp/
 .vscode/
 
 # Large binary files (JDK toolchain, dist exe)
-# T01509：toolchain 下 335M 本地 JDK 绝不入库，但 lib/（POI 编译+运行输入）必须随仓库走。
+# T01509：toolchain 下的本地 JDK 绝不入库，但 lib/（POI 编译+运行输入）必须随仓库走。
 # 由「排除整个目录」改为「排除目录内容 + 放行 lib」——被排除的目录 git 不会下钻，
 # 其内 ! 例外规则永远无效（.gitignore 语义）。
+# 2026-11-30：JDK 已移出工作区，实际数据在 D:\code/Java\zulu21.52.15-ca-jdk21.0.12-win_x64
+# （与其他项目共用）；bempdiff/toolchain/zulu21* 仅是一个零字节 junction 别名，
+# 用于兼容历史脚本里的相对路径。新代码请用 JAVA21_HOME 解析，不要再硬编码该路径。
 bempdiff/toolchain/*
 !bempdiff/toolchain/lib/
 bempdiff/dist_exe/
@@ -60,6 +63,9 @@ out_test/
 out_test_ui/
 # JMeter 压测结果（jtl 为结果日志，可重跑生成）
 **/*.jtl
+# 2026-11-30：原始 .jtl.gz 载荷已迁出至 BempDiff-evidence（见
+# tooling/jmeter/results/perf-2026-11-01/RAW-DATA-LOCATION.md），重跑压测不再入库
+**/*.jtl.gz
 # jar/war 测试垃圾目录（已清，防复发：fixtures 压测夹具 / dist_input 构建中间产物）
 bempdiff/fixtures/
 bempdiff/dist_input/
@@ -164,7 +170,7 @@ __pycache__/
 
 # ---------- 证据目录例外：verify_exe 内的实跑日志必须入库 (2026-09-10) ----------
 # 教训：根规则 `*.log`（本文件第 6 行）会把「实跑证据」当运行时日志一并静默吞掉。
-# 具体事故：docs/SECURITY-权限隔离评审.md 曾声称 verify_exe/sec/ 内有
+# 具体事故：docs/安全评审-权限隔离.md 曾声称 verify_exe/sec/ 内有
 # evil_compare.log / evil_export2.log / ssrf.log / ssrf_local.log 四份证据，
 # 但这四个文件从初始提交起就未被纳入版本控制（`.log` 被忽略），现存副本已不可考。
 # 结论：该目录下一切内容都是可追溯的验证证据，整体放行，永不按日志处置。
@@ -217,11 +223,14 @@ jmeter.log
 bempdiff/java_core/dev_classes/
 
 # ---------- Electron 构建临时产物 ----------
-# 此处补充 dist_exe 解压中间态
-bempdist/dist_exe/
+# dist_exe 解压中间态已在「Large binary files」一节登记
 
-# ---------- CI/CD 报告与审计产物（运行产物，仓库任意层级均忽略） ----------
-*-ci-report.md
+# ---------- CI/CD 报告与审计产物（仅忽略已知生成位置，避免吞掉文档证据） ----------
+/*-ci-report.md
+/bempdiff/*-ci-report.md
+/bempdiff/dev-shell/*-ci-report.md
+/bempdiff/java_core/*-ci-report.md
+/bempdiff/webui/*-ci-report.md
 
 # ---------- IDE 配置文件（补充 JetBrains 全家桶） ----------
 *.swp

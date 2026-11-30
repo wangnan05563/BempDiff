@@ -116,19 +116,54 @@ try { Set-Content -Path $BuildLog -Value ("=== BempDiff build @ " + (Get-Date -F
 # 缺它点击 .xls 会在线程内抛 NoClassDefFoundError 且无响应，前端永久停在加载态。
 $Modules = 'java.base,java.logging,jdk.httpserver,jdk.crypto.ec,jdk.crypto.mscapi,jdk.jdeps,java.xml,java.desktop'
 
-# 工具链（JDK）：按优先级探测可用 javac.exe，首取 $env:JAVA21_HOME，其次 $env:JAVA_HOME，
-# 再内置 Zulu；内置 Zulu 若损坏/缺失（历史上 bin 曾被清空只剩 server），降级到本机常见 JDK，
-# 避免仅因工具链缺失就中断打包。取第一个 bin\javac.exe 可用的候选为本次构建 JDK。
+# 工具链（JDK）：按优先级探测「可用且版本匹配」的 javac.exe。
+# 顺序：$env:JAVA21_HOME → $env:JAVA_HOME → 公共目录 D:\code\Java\zulu21… → 项目内 toolchain。
+#
+# 为什么 JDK 不再放工作区：JDK 是「每台机器一份」的外部工具，不是项目源码。
+# 现已迁移到公共目录与其他项目共用；bempdiff/toolchain/zulu21… 只保留一个零字节
+# junction 别名（历史脚本硬编码了该相对路径），实际数据在 D:\code\Java\ 下，
+# 工作副本因此从 342MB 降到 7MB（仅剩 POI 编译/运行必需的 toolchain/lib）。
+#
+# 版本铁律：jlink 只能链接「自身版本」的运行时。旧实现把 D:\code\Java\jdk-25.0.1 当兜底，
+# 一旦 JAVA21_HOME 缺失就会静默用 JDK25 的 jlink 产出 JDK25 的 JRE——出包不报错，
+# 但工具链已漂移（且本机确实有进程在用 jdk-25，误判概率不低）。
+# 故这里改为强制校验 major=21，不匹配直接跳过并告警，全部不匹配则显式失败。
 $jdkCandidates = @()
 if ($env:JAVA21_HOME) { $jdkCandidates += $env:JAVA21_HOME }
 if ($env:JAVA_HOME)   { $jdkCandidates += $env:JAVA_HOME }
+$jdkCandidates += 'D:\code\Java\zulu21.52.15-ca-jdk21.0.12-win_x64'
 $jdkCandidates += (Join-Paths $Proto 'toolchain' 'zulu21.52.15-ca-jdk21.0.12-win_x64')
-# 本机常用 JDK 兜底（缺环境变量时的备选）
-$jdkCandidates += 'D:\code\Java\jdk-25.0.1'
-$JDK = $jdkCandidates | Where-Object { $_ -and (Test-Path (Join-Paths $_ 'bin' 'javac.exe')) } | Select-Object -First 1
-if (-not $JDK) {
-  throw "未找到可用 JDK（javac.exe）。请设置 JAVA21_HOME 指向完整 JDK 后重试。"
+
+function Get-JdkMajor([string]$home_) {
+  if (-not $home_) { return $null }
+  $rel = Join-Path $home_ 'release'
+  if (Test-Path -LiteralPath $rel) {
+    $m = Select-String -LiteralPath $rel -Pattern '^JAVA_VERSION="([^"]+)"' | Select-Object -First 1
+    if ($m) { return [int](($m.Matches[0].Groups[1].Value -split '\.')[0]) }
+  }
+  # 没有 release 文件时退化为执行 javac -version（形如 "javac 21.0.12"）
+  try {
+    $v = & (Join-Paths $home_ 'bin' 'javac.exe') -version 2>&1 | Select-Object -First 1
+    if ("$v" -match 'javac\s+(\d+)') { return [int]$Matches[1] }
+  } catch {}
+  return $null
 }
+
+$JDK = $null
+foreach ($cand in $jdkCandidates) {
+  if (-not $cand -or -not (Test-Path (Join-Paths $cand 'bin' 'javac.exe'))) { continue }
+  $major = Get-JdkMajor $cand
+  if ($major -ne 21) {
+    Write-Host ("[jdk] 跳过版本不匹配的候选（major={0}）：{1}" -f $major, $cand) -ForegroundColor Yellow
+    continue
+  }
+  $JDK = $cand
+  break
+}
+if (-not $JDK) {
+  throw "未找到 JDK 21（javac.exe）。请将 Zulu21 放到 D:\code\Java\ 或设置 JAVA21_HOME 指向完整 JDK 21 后重试。"
+}
+Write-Host "[jdk] 使用 $JDK" -ForegroundColor Cyan
 $Javac = Join-Paths $JDK 'bin' 'javac.exe'
 $Jar   = Join-Paths $JDK 'bin' 'jar.exe'
 $Jlink = Join-Paths $JDK 'bin' 'jlink.exe'
