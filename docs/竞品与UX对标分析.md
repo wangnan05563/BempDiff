@@ -175,7 +175,7 @@ BempDiff 已具备**「反编译源码级差异 + 两阶段 AI 风险影响分�
 > 关联文档：
 > - `竞品与UX对标分析.md（第三部分）`（第一批：BC / Recaf / jar-analyzer / japi / GitHub·JetBrains diff）
 > - `竞品与UX对标分析.md（第一部分）`（第一批 AI 方向：BC5 / WinMerge·Meld·KDiff3 / Copilot·CodeRabbit·Qodo）
-> - `BempDiff优化需求全景-2026-11-21.md`（FR-CX 系列的后续统一口径）
+> - `产品优化需求全景-2026-11-21.md`（FR-CX 系列的后续统一口径）
 > - `竞品与UX对标分析.md（第四部分）`（B-/F-/E- 缺陷与 QW-/P-/S- 清单）
 
 ---

@@ -206,7 +206,7 @@ java -cp "release/dist_input/classes" com.bempdiff.Main <子命令> ...
 - **比对**：内部包前缀（L1 展开规则）、忽略规则、嵌套解包深度与线程数、空白 / 注释归一化。
 - **AI**：服务商、Base URL、模型、API Key（掩码显示，默认不落盘）、代理、成本闸门阈值、单次输入 / 输出 token 上限、连接测试。
 - **界面**：明暗主题、强调色、语法高亮主题、语言（中 / 英）、差异树过滤、启动图。
-- **更新检查**：**关于 → 检查更新**读取 GitHub 最新 Release（默认仓库 `wangnan05563/BempDiff`，可用 `BEMPDIFF_GITHUB_REPO` 覆盖；私有仓库或触发匿名限流时，可在关于页填 GitHub 令牌或设 `GITHUB_TOKEN`），详见 [`docs/GitHub更新手册.md`](docs/GitHub更新手册.md)。
+- **更新检查**：**关于 → 检查更新**读取 GitHub 最新 Release（默认仓库 `wangnan05563/BempDiff`，可用 `BEMPDIFF_GITHUB_REPO` 覆盖；私有仓库或触发匿名限流时，可在关于页填 GitHub 令牌或设 `GITHUB_TOKEN`），详见 [`docs/操作手册-GitHub更新.md`](docs/操作手册-GitHub更新.md)。
 
 客户端偏好（忽略规则、语言、已审阅标记）存在浏览器 `localStorage`，不出本机。
 
@@ -284,7 +284,7 @@ java  -cp "out_test;bempdiff/toolchain/lib/*;release/dist_input/classes;bempdiff
 - **AI 分析**在数据出机前套用金融与个人信息脱敏规则，成本闸门会拦截超阈值请求。
 - **本地优先**：解包、比对、反编译全程不联网；唯一的外呼是你自行配置的 AI 服务商与 GitHub 发布检查。
 - 用 `--apikey ""` 可强制 Mock 路径，完全离线。
-- 权限与网络隔离评审记录：[`docs/SECURITY-权限隔离评审.md`](docs/SECURITY-权限隔离评审.md)。
+- 权限与网络隔离评审记录：[`docs/安全评审-权限隔离.md`](docs/安全评审-权限隔离.md)。
 
 ---
 
@@ -292,7 +292,7 @@ java  -cp "out_test;bempdiff/toolchain/lib/*;release/dist_input/classes;bempdiff
 
 已交付（优化 PRD 的 M1–M3）：行内字符级高亮、未变更区折叠、三态主题、CLI/CI 模式、AST 对齐 diff、API 兼容性分级、可配置忽略规则、HTML/MD/JSON 导出、会话重放、脱敏诊断包、影响面分析、成本透明、语法高亮主题包、gutter 操作。
 
-下一批候选（P2 规划池，详见 [`docs/PRD-产品优化需求全景.md`](docs/PRD-产品优化需求全景.md)）：
+下一批候选（P2 规划池，详见 [`docs/产品优化需求全景-2026-11-21.md`](docs/产品优化需求全景-2026-11-21.md)）：
 
 1. 归档格式扩展——RAR / 7z / ISO 与磁盘镜像免解压直比。
 2. 远程对比源——Maven Central 直接拉 artifact、FTP/SFTP/S3。
