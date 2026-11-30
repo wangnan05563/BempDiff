@@ -57,7 +57,7 @@
     }
   },
   "report": {
-    "output_dir": "docs/sonar-reports/"
+    "output_dir": "release/quality/sonar-reports/"
   },
   "quality_gate_baseline": {
     "scan_date": "2026-08-09",

@@ -65,6 +65,16 @@ garbage_patterns:
     - "/tooling/jmeter/*.log"
     - "/tooling/jmeter/*.jtl"
     - "/bempdiff/*.log"
+    - "/bempdiff/logs/*.log"
+    - "/bempdiff/webui/*.log"
+  process_dirs:
+    - "/bempdiff/scripts/scratch/"
+  generated_reports:
+    - "/bempdiff-ci-report.md"
+    - "/bempdiff/bempdiff-ci-report.md"
+    - "/bempdiff/dev-shell/bempdiff-ci-report.md"
+    - "/bempdiff/java_core/bempdiff-ci-report.md"
+    - "/bempdiff/webui/bempdiff-ci-report.md"
 
 # ---------- 绝对保留路径（优先级最高，先于一切规则） ----------
 # 命中即无条件 KEEP，任何 garbage_patterns / 推断都不得覆盖。
@@ -170,7 +180,7 @@ platform:
 # ---------- 审计与分批（沙箱删除上限护栏） ----------
 audit:
   hash_algorithm: "SHA256"
-  targets_file: "cleanup_targets.txt"
+  targets_file: "logs/cleanup_targets.txt"
   slice_size: 200
 
 # ---------- 执行策略（前台切片 vs 后台运行，成本探测自择） ----------
@@ -205,9 +215,21 @@ verification:
 
 # ---------- 归档 ----------
 archive:
-  changelog_path: "docs/cleanup-report.md"
+  changelog_path: "docs/构建产物与清理.md"
   gitignore_path: ".gitignore"
   auto_update_gitignore: true
+
+quarantine:
+  dir: "D:/code/otherProjects/.bempdiff-cleanup-quarantine"
+  retention_hours: 720
+  gitignore: true
+  manifest_fields:
+    - "original_path"
+    - "size"
+    - "mtime"
+    - "sha256"
+    - "quarantined_at"
+    - "expires"
 
 # ---------- 安全 ----------
 safety:
