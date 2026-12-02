@@ -31,6 +31,7 @@ BempDiff 面向「生产版本 vs 下发版本」的发布前比对场景：把�
 - **行内字符级高亮** + **未变更区折叠**（上下文行数可配，另有「仅差异内容」视图）
 - **主题**：亮/暗/跟随系统三态 + 多套强调色 + 语法高亮主题包；中英双语界面
 - **gutter 快捷操作**：复制到对侧、标记已审阅，`j`/`k` 跳下一处/上一处差异，`n`/`p` 跳查找结果
+- **审阅状态持久化**：已审阅标记以比对作业为单位存服务端 `~/.bempdiff/reviews/`（原子写入），重启后不丢
 - **对比会话**：最近比对历史可一键重放；大包导出走下载管理器异步处理
 
 ### AI 分析
@@ -92,7 +93,7 @@ BempDiff.exe ci --left <old> --right <new> [--report <md>] [--json <out.json>]
 
 ## 配置
 
-服务端配置持久化在 `~/.bempdiff/bempdiff-web.properties`，界面偏好存浏览器 `localStorage`。
+服务端配置持久化在 `~/.bempdiff/bempdiff-web.properties`，界面偏好存浏览器 `localStorage`；审阅标记由服务端持久化在 `~/.bempdiff/reviews/`。
 
 - **对比选项**（⚙ 配置中心）：内部包前缀（L1 展开规则）、Top-K、忽略空白/注释/正则/扩展名、嵌套解包线程数与深度
 - **AI**：厂商（OpenAI 兼容/Azure/Ollama/通义等）、BaseURL、API Key（掩码显示，默认不落盘）、模型、连接测试、代理、成本闸门阈值、单次输入/输出 token 上限
@@ -118,7 +119,7 @@ tooling/scripts/构建打包.bat
 tooling/scripts/一键发布.bat
 ```
 
-版本号约定 `0.1.<yyyyMMdd><序号>`，由构建脚本自动写入 `package.json`；GitHub Release tag 用裸版本号（与「检查更新」的比较口径一致）。
+版本号约定 `<主.次>.<yyyyMMdd><序号>`（当前 0.2 系列），由构建脚本自动写入 `package.json`；GitHub Release tag 用裸版本号（与「检查更新」的比较口径一致）。
 
 目录结构：
 
@@ -143,7 +144,7 @@ cd webui && ./node_modules/.bin/vitest run
 java -cp "classes;test;lib/*" com.bempdiff.test.TestRunner com.bempdiff.test.DiffTest
 ```
 
-静态扫描配置见仓库根 [`sonar-project.properties`](../sonar-project.properties)（project key `bempdiff`，JaCoCo 覆盖率由 `tooling/quality/jacoco/` 生成）。
+静态扫描配置见仓库根 [`sonar-project.properties`](../sonar-project.properties)（project key `bempdiff`，JaCoCo 覆盖率由 `release/quality/jacoco/` 生成）。
 
 ## 已知限制
 
