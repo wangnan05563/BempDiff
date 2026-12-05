@@ -232,7 +232,7 @@ function findJava() {
   // JDK 已移出工作区（见 build_dist_input.ps1 注释），优先用共享 JDK 环境变量。
   const envJdk = process.env.JAVA21_HOME
   if (envJdk && fs.existsSync(path.join(envJdk, 'bin', exe))) return path.join(envJdk, 'bin', exe)
-  // 兼容层：toolchain/zulu21* 现为指向 D:\code\Java 的 junction 别名；junction 缺失时仍有此回退。
+  // 兼容层：toolchain/zulu21* 现为指向 D:\tools\Java 的 junction 别名；junction 缺失时仍有此回退。
   const tc = path.join(ROOT, 'bempdiff', 'toolchain')
   if (fs.existsSync(tc)) {
     for (const d of fs.readdirSync(tc)) {
@@ -247,7 +247,7 @@ function findJava() {
 
 function findJavac() {
   const exe = process.platform === 'win32' ? 'javac.exe' : 'javac'
-  // 共享 JDK（D:\code\Java\zulu21…）优先；toolchain 仅为兼容别名/兜底。
+  // 共享 JDK（D:\tools\Java\zulu21…）优先；toolchain 仅为兼容别名/兜底。
   const envJdk = process.env.JAVA21_HOME
   if (envJdk && fs.existsSync(path.join(envJdk, 'bin', exe))) return path.join(envJdk, 'bin', exe)
   const base = path.join(ROOT, 'bempdiff')

@@ -117,21 +117,21 @@ try { Set-Content -Path $BuildLog -Value ("=== BempDiff build @ " + (Get-Date -F
 $Modules = 'java.base,java.logging,jdk.httpserver,jdk.crypto.ec,jdk.crypto.mscapi,jdk.jdeps,java.xml,java.desktop'
 
 # 工具链（JDK）：按优先级探测「可用且版本匹配」的 javac.exe。
-# 顺序：$env:JAVA21_HOME → $env:JAVA_HOME → 公共目录 D:\code\Java\zulu21… → 项目内 toolchain。
+# 顺序：$env:JAVA21_HOME → $env:JAVA_HOME → 公共目录 D:\tools\Java\zulu21… → 项目内 toolchain。
 #
 # 为什么 JDK 不再放工作区：JDK 是「每台机器一份」的外部工具，不是项目源码。
 # 现已迁移到公共目录与其他项目共用；bempdiff/toolchain/zulu21… 只保留一个零字节
-# junction 别名（历史脚本硬编码了该相对路径），实际数据在 D:\code\Java\ 下，
+# junction 别名（历史脚本硬编码了该相对路径），实际数据在 D:\tools\Java\ 下，
 # 工作副本因此从 342MB 降到 7MB（仅剩 POI 编译/运行必需的 toolchain/lib）。
 #
-# 版本铁律：jlink 只能链接「自身版本」的运行时。旧实现把 D:\code\Java\jdk-25.0.1 当兜底，
+# 版本铁律：jlink 只能链接「自身版本」的运行时。旧实现把 D:\tools\Java\jdk-25.0.1 当兜底，
 # 一旦 JAVA21_HOME 缺失就会静默用 JDK25 的 jlink 产出 JDK25 的 JRE——出包不报错，
 # 但工具链已漂移（且本机确实有进程在用 jdk-25，误判概率不低）。
 # 故这里改为强制校验 major=21，不匹配直接跳过并告警，全部不匹配则显式失败。
 $jdkCandidates = @()
 if ($env:JAVA21_HOME) { $jdkCandidates += $env:JAVA21_HOME }
 if ($env:JAVA_HOME)   { $jdkCandidates += $env:JAVA_HOME }
-$jdkCandidates += 'D:\code\Java\zulu21.52.15-ca-jdk21.0.12-win_x64'
+$jdkCandidates += 'D:\tools\Java\zulu21.52.15-ca-jdk21.0.12-win_x64'
 $jdkCandidates += (Join-Paths $Proto 'toolchain' 'zulu21.52.15-ca-jdk21.0.12-win_x64')
 
 function Get-JdkMajor([string]$home_) {
@@ -161,7 +161,7 @@ foreach ($cand in $jdkCandidates) {
   break
 }
 if (-not $JDK) {
-  throw "未找到 JDK 21（javac.exe）。请将 Zulu21 放到 D:\code\Java\ 或设置 JAVA21_HOME 指向完整 JDK 21 后重试。"
+  throw "未找到 JDK 21（javac.exe）。请将 Zulu21 放到 D:\tools\Java\ 或设置 JAVA21_HOME 指向完整 JDK 21 后重试。"
 }
 Write-Host "[jdk] 使用 $JDK" -ForegroundColor Cyan
 $Javac = Join-Paths $JDK 'bin' 'javac.exe'

@@ -27,7 +27,7 @@
 .PARAMETER DryRun
   仅做前置检查 + 打印执行计划，不构建 / 不生成 / 不拉起 server / 不跑 JMeter。
 .PARAMETER JmeterHome
-  覆盖 JMeter 主目录，默认 $env:JMETER_HOME 或 D:\code\Jmeter\apache-jmeter-5.6.3。
+  覆盖 JMeter 主目录，默认 $env:JMETER_HOME 或 D:\tools\Jmeter\apache-jmeter-5.6.3。
 #>
 [CmdletBinding()]
 param(
@@ -72,7 +72,7 @@ else { $PY = "python" }
 # ---- 解析 JMeter ----
 if (-not $JmeterHome) {
     if ($env:JMETER_HOME) { $JmeterHome = $env:JMETER_HOME }
-    else { $JmeterHome = "D:\code\Jmeter\apache-jmeter-5.6.3" }
+    else { $JmeterHome = "D:\tools\Jmeter\apache-jmeter-5.6.3" }
 }
 $jmeterBat = Join-Path (Join-Path $JmeterHome "bin") "jmeter.bat"
 

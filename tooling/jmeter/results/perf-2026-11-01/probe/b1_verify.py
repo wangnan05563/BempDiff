@@ -21,7 +21,7 @@ JTL = r"E:\qoder-perf\jtl\b1"
 LOG = os.path.join(ENV, "logs")
 JAVA_SRV = os.path.join(ROOT, r"bempdiff\dist_input\jre\bin\java.exe")
 JAVA_JM = os.path.join(ROOT, r"bempdiff\toolchain\zulu21.52.15-ca-jdk21.0.12-win_x64\bin\java.exe")
-JMETER = r"D:\code\Jmeter\apache-jmeter-5.6.3\bin\ApacheJMeter.jar"
+JMETER = r"D:\tools\Jmeter\apache-jmeter-5.6.3\bin\ApacheJMeter.jar"
 JMX = os.path.join(ROOT, r"tooling\jmeter\load\srv_adminops.jmx")
 PORT = 18090
 

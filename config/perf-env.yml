@@ -16,7 +16,7 @@ report_root: "docs"
 
 java_exe: "bempdiff/toolchain/zulu21.52.15-ca-jdk21.0.12-win_x64/bin/java.exe"
 javac_exe: "bempdiff/toolchain/zulu21.52.15-ca-jdk21.0.12-win_x64/bin/javac.exe"
-jmeter_jar: "D:/code/Jmeter/apache-jmeter-5.6.3/bin/ApacheJMeter.jar"
+jmeter_jar: "D:/tools/Jmeter/apache-jmeter-5.6.3/bin/ApacheJMeter.jar"
 python_exe: "python"
 
 server:
