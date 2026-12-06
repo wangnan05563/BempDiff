@@ -10,7 +10,7 @@
 # 触发：手动（workflow_dispatch）+ push 到 master 时仅允许失败不阻塞
 #       （continue-on-error），避免 CI 抖动卡住主干。
 #
-# 关键设计（都是本仓库踩过的坑，见 docs/arm64平台评估.md §3）：
+# 关键设计（都是本仓库踩过的坑，见 Git 历史中的 arm64 平台评估文档 §3）：
 #  1. **JRE 必须先换成 arm64**：`extraResources` 固定指向 release/dist_input/jre、
 #     主进程 main.js 硬编码 jre/bin/javaw.exe → 壳与 JRE 必须同架构。
 #     用仓内 fetch-jre.mjs + switch-jre.mjs 完成，不手写下载逻辑。

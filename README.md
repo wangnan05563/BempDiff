@@ -206,7 +206,7 @@ java -cp "release/dist_input/classes" com.bempdiff.Main <子命令> ...
 - **比对**：内部包前缀（L1 展开规则）、忽略规则、嵌套解包深度与线程数、空白 / 注释归一化。
 - **AI**：服务商、Base URL、模型、API Key（掩码显示，默认不落盘）、代理、成本闸门阈值、单次输入 / 输出 token 上限、连接测试。
 - **界面**：明暗主题、强调色、语法高亮主题、语言（中 / 英）、差异树过滤、启动图。
-- **更新检查**：**关于 → 检查更新**读取 GitHub 最新 Release（默认仓库 `wangnan05563/BempDiff`，可用 `BEMPDIFF_GITHUB_REPO` 覆盖；私有仓库或触发匿名限流时，可在关于页填 GitHub 令牌或设 `GITHUB_TOKEN`），详见 [`docs/操作手册-GitHub更新.md`](docs/操作手册-GitHub更新.md)。
+- **更新检查**：**关于 → 检查更新**读取 GitHub 最新 Release（默认仓库 `wangnan05563/BempDiff`，可用 `BEMPDIFF_GITHUB_REPO` 覆盖；私有仓库或触发匿名限流时，可在关于页填 GitHub 令牌或设 `GITHUB_TOKEN`），详见 [`docs/运维-操作手册-GitHub更新.md`](docs/运维-操作手册-GitHub更新.md)。
 
 界面偏好（忽略规则、语言、主题）存浏览器 `localStorage`；**审阅标记**以比对作业为单位持久化在服务端 `~/.bempdiff/reviews/`（原子写入、损坏自恢复，重启后不丢）——两者均不出本机。
 
@@ -233,7 +233,7 @@ sidecar 监听 `127.0.0.1:18765`，同时托管构建后的 SPA 与桌面壳调�
 
 > 所有 API 仅接受本机回环连接：请求须携带本次会话 token（桌面壳注入 header / 浏览器由首页 Cookie 下发），并拒绝非本机 Origin 与跨站表单请求（0.2.0 安全硬化）。
 
-> 完整的系统架构设计（总体架构图、模块职责、数据流、技术选型、部署拓扑）见 **[`docs/系统架构设计.md`](docs/系统架构设计.md)**。
+> 完整的系统架构设计（总体架构图、模块职责、数据流、技术选型、部署拓扑）见 **[`docs/架构-系统架构设计.md`](docs/架构-系统架构设计.md)**。
 
 设计文档（接口契约、分层方案、UX 对标、性能报告）见 [`docs/`](docs/)。
 
@@ -272,7 +272,7 @@ java  -cp "out_test;bempdiff/toolchain/lib/*;release/dist_input/classes;bempdiff
 
 静态扫描配置见 [`sonar-project.properties`](sonar-project.properties)（project key `bempdiff`，JaCoCo 覆盖率报告落 `release/quality/jacoco/`）。
 
-> **构建产物布局**：`release/dist_input`、`release/webui/dist`、`release/java_core/out|test_out`、`release/quality/jacoco` 等全部可重复构建产物统一落在仓库根 `release/`。删该目录即完成清理（或跑 `tooling/scripts/clean-release.ps1`），重跑对应构建脚本即可重建，详见 [`docs/构建产物与清理.md`](docs/构建产物与清理.md)。
+> **构建产物布局**：`release/dist_input`、`release/webui/dist`、`release/java_core/out|test_out`、`release/quality/jacoco` 等全部可重复构建产物统一落在仓库根 `release/`。删该目录即完成清理（或跑 `tooling/scripts/clean-release.ps1`），重跑对应构建脚本即可重建，详见 [`docs/运维-构建产物与清理.md`](docs/运维-构建产物与清理.md)。
 
 ### 版本与发布约定
 
@@ -287,7 +287,7 @@ java  -cp "out_test;bempdiff/toolchain/lib/*;release/dist_input/classes;bempdiff
 - **本地优先**：解包、比对、反编译全程不联网；唯一的外呼是你自行配置的 AI 服务商与 GitHub 发布检查。
 - **本机 API 防护**（0.2.0）：sidecar 仅监听回环地址，API 须携带本次会话 token 并拒绝跨站 Origin / 跨站表单请求。
 - 用 `--apikey ""` 可强制 Mock 路径，完全离线。
-- 权限与网络隔离评审记录（含未关闭项 H-01 与其关闭条件）：[`docs/安全评审-权限隔离.md`](docs/安全评审-权限隔离.md)。
+- 权限与网络隔离评审记录（含未关闭项 H-01 与其关闭条件）：[`docs/质量-安全评审-权限隔离.md`](docs/质量-安全评审-权限隔离.md)。
 
 ---
 
@@ -295,7 +295,7 @@ java  -cp "out_test;bempdiff/toolchain/lib/*;release/dist_input/classes;bempdiff
 
 已交付：优化 PRD 的 M1–M3——行内字符级高亮、未变更区折叠、三态主题、CLI/CI 模式、AST 对齐 diff、API 兼容性分级、可配置忽略规则、HTML/MD/JSON 导出、会话重放、脱敏诊断包、影响面分析、成本透明、语法高亮主题包、gutter 操作；0.2.x「审阅驾驶舱」M1–M5——比对前预检（能不能比 / 大概多久 / 风险提示）、审阅状态服务端持久化、空态示例包、API 本机会话防护与跨站拒绝、可访问性改进与 10 万条目级差异渲染性能。
 
-下一批候选（0.2 已从 58 项需求池交付 18 项，其余 0.3+/Backlog 以 [`docs/产品优化需求全景-2026-11-21.md`](docs/产品优化需求全景-2026-11-21.md) 为准）：
+下一批候选（0.2 已从 58 项需求池交付 18 项，其余 0.3+/Backlog 以 [`docs/需求-产品优化需求全景-2026-11-21.md`](docs/需求-产品优化需求全景-2026-11-21.md) 为准）：
 
 1. 归档格式扩展——RAR / 7z / ISO 与磁盘镜像免解压直比。
 2. 远程对比源——Maven Central 直接拉 artifact、FTP/SFTP/S3。

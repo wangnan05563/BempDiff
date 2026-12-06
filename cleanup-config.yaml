@@ -103,7 +103,7 @@ preserve_paths:
   #                          README「已验证能力」表 core.ai 行的证据。重建需真实 API 调用。
   #   java_core_export/    : 2026-08-07 真实双版本验证的导出产物（412 class + 15 源码）；
   #                          夹具 lib_v1.jar / lib_v2.jar 已不在项目内 → 不可再生。
-  #   verify_exe/          : docs/安全评审-权限隔离.md 引用的 P0/P1 实跑证据 + VERIFICATION.md。
+  #   verify_exe/          : docs/质量-安全评审-权限隔离.md 引用的 P0/P1 实跑证据 + VERIFICATION.md。
   # 若未来确认要清理此三项，须先补录证据或改文档，勿走自动清理。
   - "bempdiff/java_core_ai_replay/"
   - "bempdiff/java_core_export/"
@@ -215,7 +215,7 @@ verification:
 
 # ---------- 归档 ----------
 archive:
-  changelog_path: "docs/构建产物与清理.md"
+  changelog_path: "docs/运维-构建产物与清理.md"
   gitignore_path: ".gitignore"
   auto_update_gitignore: true
 
