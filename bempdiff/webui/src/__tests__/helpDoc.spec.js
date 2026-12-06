@@ -3,16 +3,26 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
   CATEGORIES, HELP_ENTRIES, BLOCK_TYPES, searchHelp, validateHelp,
   contentMatchesVersion, PRODUCT_NAME, APP_VERSION, DOC_VERSION
 } from '../lib/helpContent'
 import HelpDoc from '../components/HelpDoc.vue'
 // 安装包版本唯一来源（Electron app.getVersion() 读取的就是 dev-shell/package.json）。
-// 用静态 JSON import 而非运行期 new URL(import.meta.url)：Vitest 的 import.meta.url 是 http 协议，
-// readFileSync 会报 "URL must be of scheme file"。
-import installerPkg from '../../../dev-shell/package.json'
-const INSTALLER_VERSION = installerPkg.version
+// 该文件被 .gitignore 忽略（打包脚本会把它自动升版成 0.2.<yyyyMMdd><序号>），
+// 不能静态 import：换机/CI 无此文件会直接加载失败。这里运行期读取，缺失时跳过断言。
+// T08580：只比较「主.次」版本，构建后缀差异不算版本回退。
+const INSTALLER_PKG = path.resolve(process.cwd(), '../dev-shell/package.json')
+const INSTALLER_VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(INSTALLER_PKG, 'utf8')).version
+  } catch (_) {
+    return null
+  }
+})()
+const majorMinor = (v) => String(v || '').split('.').slice(0, 2).join('.')
 
 describe('帮助内容 数据模型', () => {
   it('结构自检通过（无非法块/缺字段/id 重复）', () => {
@@ -44,9 +54,9 @@ describe('帮助内容 数据模型', () => {
     expect(DOC_VERSION).toBeTruthy()
   })
 
-  it('浏览器模式回落的产品版本与安装包版本一致（防止关于页显示版本回退）', () => {
+  it.skipIf(!INSTALLER_VERSION)('浏览器模式回落的产品版本与安装包版本一致（防止关于页显示版本回退）', () => {
     expect(INSTALLER_VERSION).toMatch(/^\d+\.\d+\.\d+/)
-    expect(APP_VERSION).toBe(INSTALLER_VERSION)
+    expect(majorMinor(APP_VERSION)).toBe(majorMinor(INSTALLER_VERSION))
   })
 })
 
