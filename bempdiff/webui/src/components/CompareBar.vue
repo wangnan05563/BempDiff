@@ -99,18 +99,18 @@ function goUp(which) {
   const cur = which === 'old' ? state.oldPath : state.newPath
   const next = upOneLevel(cur)
   if (next === cur) { toast('info', t('tb.atTop', { side: t(which === 'old' ? 'tb.side.old' : 'tb.side.new') })); return }
-  pushHist()
   if (which === 'old') state.oldPath = next
   else state.newPath = next
+  pushHist()
 }
 function goUpBoth() {
   if (aiBusy.value || running.value) return
   const o = upOneLevel(state.oldPath)
   const n = upOneLevel(state.newPath)
   if (o === state.oldPath && n === state.newPath) { toast('info', t('tb.bothAtTop')); return }
-  pushHist()
   state.oldPath = o
   state.newPath = n
+  pushHist()
 }
 const canBack = computed(() => histIndex.value > 0)
 const canForward = computed(() => histIndex.value >= 0 && histIndex.value < histStack.value.length - 1)
@@ -128,8 +128,8 @@ function goForward() {
 async function browse(which) {
   const sel = await pickPath({ directory: state.leftType === 'folder' })
   if (sel) {
-    pushHist()
     assignPath(which, Array.isArray(sel) ? sel[0] : sel)
+    pushHist()
     return
   }
   if (!isElectron()) toast('info', t('tb.browserHint'))
@@ -147,8 +147,8 @@ function onDrop(which, e) {
   const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]
   const p = file && file.path
   if (!p) { toast('warning', t('tb.dropReadFail')); return }
-  pushHist()
   assignPath(which, p)
+  pushHist()
   if (state.oldPath && state.newPath) triggerCompare()
 }
 function openEditor(side) {
@@ -171,6 +171,8 @@ onMounted(() => {
   applyAccent(state.accent)
   loadHlTheme()
   if (!state.oldPath || !state.newPath) editorOpen.value = true
+  histStack.value = [snapshot()]
+  histIndex.value = 0
 })
 
 // 焦点离开搜索框时保留关键词；Ctrl+K 仍由 App 全局快捷键聚焦树内过滤框。
