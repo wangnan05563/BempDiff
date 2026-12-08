@@ -275,12 +275,13 @@ public final class PreflightService {
             while (en.hasMoreElements()) {
                 ZipEntry e = en.nextElement();
                 // 目录条目不计入扫描上限；先消费再判上限，避免“恰好 cap 个文件 + 尾部目录”误报 capped。
-                if (e.isDirectory()) continue;
-                if (s.entries >= SCAN_ENTRY_CAP) {
-                    s.capped = true;
-                    break;
+                if (!e.isDirectory()) {
+                    if (s.entries >= SCAN_ENTRY_CAP) {
+                        s.capped = true;
+                        break;
+                    }
+                    accumulateEntry(s, e, ignores);
                 }
-                accumulateEntry(s, e, ignores);
             }
         } catch (IOException | RuntimeException e) {
             s.archive = false;

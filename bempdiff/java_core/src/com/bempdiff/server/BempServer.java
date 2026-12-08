@@ -2686,7 +2686,7 @@ public final class BempServer {
 
     /** 仅允许回收本工具创建的临时目录前缀，避免误删同名前缀的用户/测试数据。 */
     private static final String[] CLEANUP_DIR_PREFIXES = {
-            "bempdiff-unpack", "bempdiff-export-"
+            "bempdiff-unpack", EXPORT_TEMP_PREFIX
     };
 
     /** 仅允许回收本工具创建的临时文件前缀。 */

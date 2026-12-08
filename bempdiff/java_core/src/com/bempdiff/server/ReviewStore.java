@@ -175,13 +175,8 @@ public final class ReviewStore {
         for (Path p : others) {
             if (files <= PRUNE_LOW_FILES && total <= PRUNE_LOW_BYTES) break;
             long sz = fileSizes.getOrDefault(p, 0L);
-            if (Files.deleteIfExists(p)) {
-                fileSizes.remove(p);
-                files--;
-                total = Math.max(0L, total - sz);
-                indexedBytes = Math.max(0L, indexedBytes - sz);
-            } else if (!Files.exists(p)) {
-                // 文件已被外部删除：清掉陈旧索引，避免配额永远降不下来。
+            // 删除成功，或文件已被外部删除（陈旧索引），都要清掉索引并归还配额。
+            if (Files.deleteIfExists(p) || !Files.exists(p)) {
                 fileSizes.remove(p);
                 files--;
                 total = Math.max(0L, total - sz);

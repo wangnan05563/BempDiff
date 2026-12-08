@@ -669,9 +669,9 @@ public final class Main { // NOSONAR(S6539) - CLI 聚合入口，依赖面广但
     public static int cliMain(String[] args) {
         try {
             return dispatch(args);
-        } catch (Exception | Error t) {
+        } catch (Exception | Error t) { // NOSONAR(S1181) - FR-005：类加载失败/OOM/栈溢出等 Error 也必须统一归为 exit 2，否则 CI 门禁会把「跑不起来」误判为「有差异」
             // FR-005 语义：任何运行期失败（含类加载失败、OOM、栈溢出等）统一归为
-            // exit 2，供 CI 门禁区分「有差异」与「跑不起来」。// NOSONAR(S1181)
+            // exit 2，供 CI 门禁区分「有差异」与「跑不起来」。
             System.out.println("error: " + t.getMessage()); // NOSONAR(S106) - CLI 标准输出是命令契约
             t.printStackTrace(); // NOSONAR(S106) - CLI 错误栈输出
             return 2;
