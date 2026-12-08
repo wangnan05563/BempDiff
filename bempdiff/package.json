@@ -1,6 +1,6 @@
 {
   "name": "bempdiff",
-  "version": "0.2.2026113002",
+  "version": "0.2.2026120801",
   "private": true,
   "description": "BempDiff 桌面应用根（Electron 桌面壳 + Web 前端 + Java 后端 sidecar）",
   "scripts": {
