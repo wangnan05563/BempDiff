@@ -252,3 +252,9 @@ docs/ui-regression-assets/_chrome-profile-*/
 # ---------- Sonar/覆盖率临时工作目录（扫描与补测日志，不入库） ----------
 /.coverage-work/
 
+# ---------- JVM 崩溃现场（javac/java 在本仓库根目录运行时会落地，非源码） ----------
+# 宿主机内存/磁盘异常时 JVM 会在 cwd 生成 hs_err_pid*.log、replay_pid*.log，
+# 属一次性诊断产物，可重跑生成，不纳入版本控制。
+hs_err_pid*.log
+replay_pid*.log
+
