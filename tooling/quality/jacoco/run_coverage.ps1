@@ -34,7 +34,7 @@ $classes = @('ParseTest','DiffTest','DecompileTest','AiTest','ReportTest','Expor
   # 但未被本清单登记 → 长期不参与回归、覆盖率恒为 0；补登记后一并纳入统计。
   'ReviewStoreTest','ImpactAnalyzerTest','ApiCompatTest','AstNormalizerTest','AiUsageTest',
   'DecompileGuardTest','DiagBundleTest','JobStoreEvictTest','ReproNestedTest','SecurityHardeningTest',
-  'ServerAuthTest') | ForEach-Object { "com.bempdiff.test.$_" }
+  'ServerAuthTest','ServerInsightsTest','ReviewStatusEdgeTest') | ForEach-Object { "com.bempdiff.test.$_" }
 $cp = @(
   (Join-Path $root 'release\java_core\test_out'),
   (Join-Path $root 'release\java_core\out'),

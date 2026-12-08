@@ -55,7 +55,9 @@ $tests = @(
     "com.bempdiff.test.AiUsageTest", "com.bempdiff.test.DecompileGuardTest",
     "com.bempdiff.test.DiagBundleTest", "com.bempdiff.test.JobStoreEvictTest",
     "com.bempdiff.test.ReproNestedTest", "com.bempdiff.test.SecurityHardeningTest",
-    "com.bempdiff.test.ServerAuthTest"
+    "com.bempdiff.test.ServerAuthTest",
+    "com.bempdiff.test.ServerInsightsTest",
+    "com.bempdiff.test.ReviewStatusEdgeTest"
 )
 & $JAVA -cp "$TEST_OUT;$CORE_OUT;$CFR;$POI" "-Dfile.encoding=UTF-8" com.bempdiff.test.TestRunner @tests
 Write-Output "testrunner exit: $LASTEXITCODE"
