@@ -48,7 +48,14 @@ $tests = @(
     "com.bempdiff.test.ProjectContextTest", "com.bempdiff.test.ProjectIndexerTest",
     "com.bempdiff.test.ProjectContextServiceTest", "com.bempdiff.test.ContextPromptTest",
     "com.bempdiff.test.ContextAiTest", "com.bempdiff.test.UnpackTest",
-    "com.bempdiff.test.UpdateCheckServiceContractTest"
+    "com.bempdiff.test.UpdateCheckServiceContractTest",
+    "com.bempdiff.test.PreflightServiceTest",
+    "com.bempdiff.test.ReviewStoreTest", "com.bempdiff.test.ImpactAnalyzerTest",
+    "com.bempdiff.test.ApiCompatTest", "com.bempdiff.test.AstNormalizerTest",
+    "com.bempdiff.test.AiUsageTest", "com.bempdiff.test.DecompileGuardTest",
+    "com.bempdiff.test.DiagBundleTest", "com.bempdiff.test.JobStoreEvictTest",
+    "com.bempdiff.test.ReproNestedTest", "com.bempdiff.test.SecurityHardeningTest",
+    "com.bempdiff.test.ServerAuthTest"
 )
 & $JAVA -cp "$TEST_OUT;$CORE_OUT;$CFR;$POI" "-Dfile.encoding=UTF-8" com.bempdiff.test.TestRunner @tests
 Write-Output "testrunner exit: $LASTEXITCODE"

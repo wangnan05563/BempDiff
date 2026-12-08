@@ -59,6 +59,8 @@ bempdiff/dist_exe/
 # ---------- 清理技能生成规则 (2026-08-11) ----------
 # 编译中间产物目录（javac 可再生）
 .scannerwork/
+# Sonar 治理过程产物（扫描/覆盖率日志与中间 JSON，禁止入库；结论文档在 docs/sonar-reports）
+/.sonar-work/
 out_test/
 out_test_ui/
 # JMeter 压测结果（jtl 为结果日志，可重跑生成）

@@ -29,7 +29,12 @@ $classes = @('ParseTest','DiffTest','DecompileTest','AiTest','ReportTest','Expor
   'MainCliTest','MainReflectTest','MarkdownParserTest','LibJarDiffTest','FolderReportTest','MarkdownReportBranchTest',
   'JobStateTest','CompareInputValidationTest','CompareOptionsRequestTest','UpdateCheckStubTest','NestedUnpackerBranchTest',
   'DecompilerBranchTest','OfficeTextDiffBranchTest','FrontendTextDiffBranchTest',
-  'MemoryReleaseTest','MockAiAnalyzerTest') | ForEach-Object { "com.bempdiff.test.$_" }
+  'MemoryReleaseTest','MockAiAnalyzerTest','PreflightServiceTest',
+  # 2026-12-08：新增代码（ApiCompat / ImpactAnalyzer / ReviewStore / 上下文）的单测早已写好，
+  # 但未被本清单登记 → 长期不参与回归、覆盖率恒为 0；补登记后一并纳入统计。
+  'ReviewStoreTest','ImpactAnalyzerTest','ApiCompatTest','AstNormalizerTest','AiUsageTest',
+  'DecompileGuardTest','DiagBundleTest','JobStoreEvictTest','ReproNestedTest','SecurityHardeningTest',
+  'ServerAuthTest') | ForEach-Object { "com.bempdiff.test.$_" }
 $cp = @(
   (Join-Path $root 'release\java_core\test_out'),
   (Join-Path $root 'release\java_core\out'),
