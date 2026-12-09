@@ -22,7 +22,6 @@
     "check:review-notes": "node scripts/check_review_notes.mjs"
   },
   "dependencies": {
-    "bempdiff": "file:..",
     "vue": "^3.5.0"
   },
   "devDependencies": {
